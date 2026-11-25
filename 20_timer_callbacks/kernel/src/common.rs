@@ -4,7 +4,9 @@
 
 //! General purpose code.
 
-/// Check if a value is aligned to a given size.
+/// Check whether `value` is aligned to `alignment` bytes.
+///
+/// Panics if `alignment` is not a nonzero power of two.
 #[inline(always)]
 pub const fn is_aligned(value: usize, alignment: usize) -> bool {
     assert!(alignment.is_power_of_two());
@@ -12,7 +14,9 @@ pub const fn is_aligned(value: usize, alignment: usize) -> bool {
     (value & (alignment - 1)) == 0
 }
 
-/// Align down.
+/// Round down to a multiple of `alignment`.
+///
+/// Panics if `alignment` is not a nonzero power of two.
 #[inline(always)]
 pub const fn align_down(value: usize, alignment: usize) -> usize {
     assert!(alignment.is_power_of_two());
@@ -20,7 +24,10 @@ pub const fn align_down(value: usize, alignment: usize) -> usize {
     value & !(alignment - 1)
 }
 
-/// Align up.
+/// Round up to a multiple of `alignment`.
+///
+/// Panics if `alignment` is not a nonzero power of two. The caller must ensure
+/// `value + alignment - 1` is representable to avoid overflow.
 #[inline(always)]
 pub const fn align_up(value: usize, alignment: usize) -> usize {
     assert!(alignment.is_power_of_two());
@@ -28,7 +35,7 @@ pub const fn align_up(value: usize, alignment: usize) -> usize {
     (value + alignment - 1) & !(alignment - 1)
 }
 
-/// Convert a size into human readable format.
+/// Return a byte count rounded up in the largest applicable binary unit.
 pub const fn size_human_readable_ceil(size: usize) -> (usize, &'static str) {
     const KIB: usize = 1024;
     const MIB: usize = 1024 * 1024;

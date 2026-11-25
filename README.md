@@ -79,19 +79,14 @@ The tutorials are primarily targeted at **Linux**-based distributions. Most stuf
       ```
 
 1. In case you use `Visual Studio Code`, I strongly recommend installing the [Rust Analyzer extension].
-1. (**macOS only**) Install a few `Ruby` gems.
-
-  This was last tested by the author with Ruby version `3.0.2` on `macOS Monterey`. If you are using
-  `rbenv`, the respective `.ruby-version` file is already in place. If you never heard of `rbenv`,
-  try using [this little guide](https://stackoverflow.com/a/68118750).
-
-   Run this in the repository root folder:
+1. Install Python 3 and the host-tool dependencies from the repository root:
 
    ```bash
-   bundle config set --local path '.vendor/bundle'
-   bundle config set --local without 'development'
-   bundle install
+   python3 -m pip install -r requirements.txt
    ```
+
+   These provide ELF processing and serial support. Use a virtual environment
+   if your Python installation does not allow system-wide package installation.
 
 [docker group]: https://docs.docker.com/engine/install/linux-postinstall/
 [Rust Analyzer extension]: https://marketplace.visualstudio.com/items?itemName=matklad.rust-analyzer

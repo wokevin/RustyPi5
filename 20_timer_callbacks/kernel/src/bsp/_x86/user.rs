@@ -4,6 +4,9 @@
 
 //! Ring-3 shell and its minimal syscall boundary for QEMU.
 
+#[path = "user_range.rs"]
+mod user_range;
+
 use core::arch::{asm, global_asm};
 #[cfg(feature = "bsp_qemu_x86")]
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -39,6 +42,12 @@ pub(super) const SYS_NET_STATUS: u64 = 8;
 pub(super) const SYS_NET_SEND: u64 = 9;
 #[cfg(feature = "bsp_qemu_x86")]
 pub(super) const SYS_NET_RESULT: u64 = 10;
+const SYS_MKDIR: u64 = 11;
+const SYS_MKFILE: u64 = 12;
+const SYS_WRITEFILE: u64 = 13;
+const SYS_APPEND: u64 = 14;
+const SYS_RM: u64 = 15;
+const SYS_RMDIR: u64 = 16;
 
 #[repr(align(4096))]
 #[derive(Clone, Copy)]
@@ -70,13 +79,7 @@ static WELCOME: [u8; 49] = *b"User A shell (ring 3, unprivileged). Type help.\r\
 #[link_section = ".user_data"]
 static PROMPT: [u8; 17] = *b"User A [ring 3]$ ";
 #[link_section = ".user_data"]
-static HELP: [u8; 245 + b"pwd | ls [path] | cd [path] | cat <path> (read-only filesystem)\r\n".len()] = *b"Commands:\r\n\
-  help       List commands\r\n\
-  id         Show current demo identity\r\n\
-  echo TEXT  Print text (no quoting or expansion)\r\n\
-  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n\
-  exit       Stop this shell (no process cleanup yet)\r\n\
-pwd | ls [path] | cd [path] | cat <path> (read-only filesystem)\r\n";
+static HELP: [u8; b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell (no process cleanup yet)\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n".len()] = *b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell (no process cleanup yet)\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n";
 #[cfg(feature = "bsp_qemu_x86")]
 #[link_section = ".user_data"]
 static SCRIPT_HELP: [u8; b"script | run <file> | path [directories]\r\n".len()] = *b"script | run <file> | path [directories]\r\n";
@@ -91,7 +94,7 @@ static CLEAR: [u8; 7] = *b"\x1b[2J\x1b[H";
 #[link_section = ".user_data"]
 static LINE_END: [u8; 2] = *b"\r\n";
 #[link_section = ".user_data"]
-static mut LINE: [u8; 128] = [0; 128];
+static mut LINE: [u8; 8192] = [0; 8192];
 
 #[cfg(target_arch = "x86_64")]
 global_asm!(
@@ -132,6 +135,10 @@ global_asm!(
     "iretq",
 );
 
+/// Mount the demo filesystem, prepare user mappings and install the syscall gate.
+///
+/// Must run on CPU 0 before assigning the shell; requires at least two detected
+/// CPUs. A preparation failure is returned to the caller.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn prepare() -> Result<(), &'static str> {
     if bsp::cpu::current_core_id().raw() != 0 { return Err("Only boot CPU may prepare user mappings"); }
@@ -140,13 +147,16 @@ pub fn prepare() -> Result<(), &'static str> {
         return Err("Dedicated kernel CPU requires at least two CPUs; use -Smp 2 or greater");
     }
     crate::filesystem::shell::init()?;
-    crate::info!("RustyPi5FS mounted read-only; access-based enumeration enabled.");
+    crate::info!("RustyPi5FS mounted; access-based enumeration enabled.");
     install_user_mappings()?;
     unsafe { bsp::idt::install_user_syscall_gate(user_syscall_entry as usize); }
     PREPARED.store(true, Ordering::Release);
     Ok(())
 }
 
+/// Assign the prepared shell to one online secondary CPU and await acknowledgement.
+///
+/// A timeout does not revoke the assignment; the secondary may still start later.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn launch_on(id: crate::cpu::smp::CpuId) -> Result<(), &'static str> {
     if bsp::cpu::current_core_id().raw() != 0 || !PREPARED.load(Ordering::Acquire) {
@@ -166,6 +176,7 @@ pub fn launch_on(id: crate::cpu::smp::CpuId) -> Result<(), &'static str> {
     Err("Shell CPU did not acknowledge launch")
 }
 
+/// Wait on a secondary CPU until it is assigned the demo shell, then enter it.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn secondary_idle() -> ! {
     let id = bsp::cpu::current_core_id().raw() as usize;
@@ -176,6 +187,10 @@ pub fn secondary_idle() -> ! {
     }
 }
 
+/// Activate the demo's user mappings and transfer control to its ring-3 shell.
+///
+/// QEMU requires prior preparation and execution on a user-eligible CPU.
+/// Mapping or linker-layout failures stop execution instead of entering userspace.
 pub fn start() -> ! {
     #[cfg(feature = "bsp_qemu_x86")]
     {
@@ -349,7 +364,18 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
         #[cfg(feature = "bsp_qemu_x86")]
         SYS_NET_RESULT => crate::network::user::result(),
         #[cfg(feature = "bsp_qemu_x86")]
-        SYS_LS..=SYS_CAT => {
+        SYS_WRITEFILE | SYS_APPEND => {
+            if second > 6272 || !user_range_readable(first, second) {
+                crate::warn!("Rejected invalid file-write command buffer");
+                usize::MAX
+            } else {
+                let mut command = [0u8; 6272];
+                core::ptr::copy_nonoverlapping(first as *const u8, command.as_mut_ptr(), second);
+                crate::filesystem::shell::execute(syscall, &command[..second])
+            }
+        }
+        #[cfg(feature = "bsp_qemu_x86")]
+        SYS_LS..=SYS_CAT | SYS_MKDIR | SYS_MKFILE | SYS_RM | SYS_RMDIR => {
             if second > 127 || !user_range_readable(first, second) {
                 crate::warn!("Rejected invalid filesystem syscall path buffer");
                 usize::MAX
@@ -409,6 +435,7 @@ fn user_load_script(request: usize, length: usize) -> usize {
 
 fn user_write(address: usize, length: usize) -> usize {
     if length > 1024 || !user_range_readable(address, length) {
+        crate::warn!("Rejected invalid console write buffer");
         return usize::MAX;
     }
     let bytes = unsafe { core::slice::from_raw_parts(address as *const u8, length) };
@@ -419,12 +446,14 @@ fn user_write(address: usize, length: usize) -> usize {
 }
 
 fn user_read(address: usize, length: usize) -> usize {
-    if length == 0 || length > 1024 || !user_range_writable(address, length) {
+    if length == 0 || length > 8192 || !user_range_writable(address, length) {
+        crate::warn!("Rejected invalid console read buffer");
         return usize::MAX;
     }
 
     let uart = &bsp::console::UART;
     let mut used = 0usize;
+    let mut overflow = false;
 
     loop {
         let byte = loop {
@@ -436,9 +465,13 @@ fn user_read(address: usize, length: usize) -> usize {
 
         match byte {
             b'\r' | b'\n' => {
-                unsafe { (address as *mut u8).add(used).write(b'\n') };
                 uart.write_char('\r');
                 uart.write_char('\n');
+                if overflow {
+                    for byte in b"Input too long; command discarded\r\n" { uart.write_char(*byte as char); }
+                    return usize::MAX;
+                }
+                unsafe { (address as *mut u8).add(used).write(b'\n') };
                 return used + 1;
             }
             b'\x08' | b'\x7F' => {
@@ -449,11 +482,12 @@ fn user_read(address: usize, length: usize) -> usize {
                     uart.write_char('\x08');
                 }
             }
-            b' '..=b'~' if used < length - 1 => {
+            b' '..=b'~' if used < length - 1 && !overflow => {
                 unsafe { (address as *mut u8).add(used).write(byte) };
                 used += 1;
                 uart.write_char(byte as char);
             }
+            b' '..=b'~' => overflow = true,
             _ => {}
         }
     }
@@ -471,9 +505,15 @@ fn user_range_writable(address: usize, length: usize) -> bool {
 }
 
 fn user_range_in(address: usize, length: usize, start: usize, end: usize) -> bool {
-    address >= start && address.checked_add(length).map_or(false, |limit| limit <= end)
+    user_range::contains(address, length, start, end)
 }
 
+/// Invoke the demo `int 0x80` syscall ABI with two arguments.
+///
+/// # Safety
+///
+/// The caller must execute in the configured user context with the syscall gate
+/// installed and provide arguments appropriate for the selected operation.
 #[inline(always)]
 #[link_section = ".user_text"]
 pub(super) unsafe fn user_syscall(number: u64, first: usize, second: usize) -> usize {
@@ -489,6 +529,12 @@ pub(super) unsafe fn user_syscall(number: u64, first: usize, second: usize) -> u
     result as usize
 }
 
+/// Submit a byte range to the demo console syscall.
+///
+/// # Safety
+///
+/// The syscall gate and user context must be active. `bytes` must designate a
+/// readable user range of `length` bytes for the duration of the syscall.
 #[inline(always)]
 #[link_section = ".user_text"]
 pub(super) unsafe fn user_print(bytes: *const u8, length: usize) {
@@ -505,8 +551,8 @@ extern "C" fn user_shell_entry() -> ! {
         loop {
             user_print(core::ptr::addr_of!(PROMPT) as *const u8, PROMPT.len());
             let line = core::ptr::addr_of_mut!(LINE) as *mut u8;
-            let length = user_syscall(SYS_READ, line as usize, 128);
-            if length == 0 || length > 128 || length == usize::MAX {
+            let length = user_syscall(SYS_READ, line as usize, 8192);
+            if length == 0 || length > 8192 || length == usize::MAX {
                 continue;
             }
             let len = if (line.add(length - 1)).read() == b'\n' { length - 1 } else { length };
@@ -553,6 +599,18 @@ extern "C" fn user_shell_entry() -> ! {
                 SYS_PWD
             } else if word == 3 && line.read() == b'c' && line.add(1).read() == b'a' && line.add(2).read() == b't' {
                 SYS_CAT
+            } else if word == 5 && line.read() == b'm' && line.add(1).read() == b'k' && line.add(2).read() == b'd' && line.add(3).read() == b'i' && line.add(4).read() == b'r' {
+                SYS_MKDIR
+            } else if word == 6 && line.read() == b'm' && line.add(1).read() == b'k' && line.add(2).read() == b'f' && line.add(3).read() == b'i' && line.add(4).read() == b'l' && line.add(5).read() == b'e' {
+                SYS_MKFILE
+            } else if word == 9 && line.read() == b'w' && line.add(1).read() == b'r' && line.add(2).read() == b'i' && line.add(3).read() == b't' && line.add(4).read() == b'e' && line.add(5).read() == b'f' && line.add(6).read() == b'i' && line.add(7).read() == b'l' && line.add(8).read() == b'e' {
+                SYS_WRITEFILE
+            } else if word == 6 && line.read() == b'a' && line.add(1).read() == b'p' && line.add(2).read() == b'p' && line.add(3).read() == b'e' && line.add(4).read() == b'n' && line.add(5).read() == b'd' {
+                SYS_APPEND
+            } else if word == 2 && line.read() == b'r' && line.add(1).read() == b'm' {
+                SYS_RM
+            } else if word == 5 && line.read() == b'r' && line.add(1).read() == b'm' && line.add(2).read() == b'd' && line.add(3).read() == b'i' && line.add(4).read() == b'r' {
+                SYS_RMDIR
             } else { 0 };
             if operation != 0 {
                 let mut start = word;

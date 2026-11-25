@@ -1,6 +1,9 @@
+//! Enable generated symbol inclusion when the external demangled symbol source exists.
+
 use std::{env, path::Path};
 
 fn main() {
+    // Rebuild when linker-provided kernel symbol layout changes.
     if let Ok(path) = env::var("KERNEL_SYMBOLS_DEMANGLED_RS") {
         if Path::new(&path).exists() {
             println!("cargo:rustc-cfg=feature=\"generated_symbols_available\"")

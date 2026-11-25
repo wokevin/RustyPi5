@@ -24,15 +24,32 @@ text!(NEWLINE, b"\r\n");
 #[link_section = ".user_text"]
 unsafe fn emit(bytes: &'static [u8]) { user::user_print(bytes.as_ptr(), bytes.len()); }
 
+/// Display the network command syntax.
+///
+/// # Safety
+///
+/// The caller must be executing in the configured ring-3 shell context with
+/// the syscall gate and user-visible static data mapped.
 #[link_section = ".user_text"]
 pub unsafe fn help() { emit(&HELP); }
 
+/// Report whether the kernel network service accepts requests.
+///
+/// # Safety
+///
+/// The configured ring-3 shell mappings and syscall gate must be active.
 #[link_section = ".user_text"]
 pub unsafe fn status() {
     if user::user_syscall(user::SYS_NET_STATUS, 0, 0) == 1 { emit(&UP); }
     else { emit(&DOWN); }
 }
 
+/// Submit one UDP echo request and poll until its mailbox result is available.
+///
+/// # Safety
+///
+/// The configured ring-3 shell mappings and syscall gate must be active. `input`
+/// must remain readable for `length` bytes until this function returns.
 #[link_section = ".user_text"]
 pub unsafe fn udp(input: *const u8, length: usize) {
     let mut result = user::user_syscall(user::SYS_NET_SEND, input as usize, length);

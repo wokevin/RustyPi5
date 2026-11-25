@@ -64,17 +64,10 @@ _带上我最诚挚的问候,<br>Andre ([@andre-richter])_
       ```
 
 4. 如果你使用 `Visual Studio Code`，我强烈推荐你安装[Rust Analyzer 扩展]。
-5. **(仅限macOS)** 安装一些`Ruby` gems。
-
-这是作者最后一次在`macOS Monterey`上用`Ruby 3.0.2`版本进行测试。如果您正在使用`rbenv`，那么相应的`.ruby-version`文件已经就位。
-如果你从未听说过`rbenv`，请尝试使用[这个指南](https://stackoverflow.com/a/68118750)。
-
-在存储库根文件夹中运行此操作：
+5. 安装 Python 3，并在存储库根目录安装工具依赖：
 
 ```bash
-bundle config set --local path '.vendor/bundle'
-bundle config set --local without 'development'
-bundle install
+python3 -m pip install -r requirements.txt
 ```
 
 [docker group]: https://docs.docker.com/engine/install/linux-postinstall/

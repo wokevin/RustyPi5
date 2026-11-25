@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
 # Copyright (c) 2021-2023 Andre Richter <andre.o.richter@gmail.com>
-# Python port: Ruby dependency removed.
 
 """Entry point for the translation table tool. Requires: pip install pyelftools"""
 
@@ -16,6 +15,7 @@ from kernel_elf import KernelELF
 
 
 def main() -> int:
+    """Generate and patch ARM translation tables for the requested BSP and ELF."""
     bsp_type = sys.argv[1]
     kernel_elf_path = sys.argv[2]
 

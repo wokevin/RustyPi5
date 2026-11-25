@@ -8,7 +8,10 @@
 
 use core::ops::Range;
 
-/// A symbol containing a size.
+/// A named, half-open address range used to resolve kernel debug symbols.
+///
+/// The range end is computed as `start + size`; callers must provide values
+/// whose sum fits in `usize`.
 #[repr(C)]
 #[derive(Clone)]
 pub struct Symbol {
@@ -17,7 +20,10 @@ pub struct Symbol {
 }
 
 impl Symbol {
-    /// Create an instance.
+    /// Create a symbol covering `start..start + size`.
+    ///
+    /// `name` must remain available for the program's lifetime. The range is
+    /// half-open, so its end address is not included by [`contains`](Self::contains).
     pub const fn new(start: usize, size: usize, name: &'static str) -> Symbol {
         Symbol {
             addr_range: Range {
@@ -28,17 +34,17 @@ impl Symbol {
         }
     }
 
-    /// Returns true if addr is contained in the range.
+    /// Return whether `addr` lies in this symbol's half-open address range.
     pub fn contains(&self, addr: usize) -> bool {
         self.addr_range.contains(&addr)
     }
 
-    /// Returns the symbol's name.
+    /// Return the symbol's statically stored name.
     pub fn name(&self) -> &'static str {
         self.name
     }
 
-    /// Returns the symbol's size.
+    /// Return the number of addresses covered by the symbol.
     pub fn size(&self) -> usize {
         self.addr_range.end - self.addr_range.start
     }

@@ -191,7 +191,8 @@ impl PL011UartInner {
     ///
     /// # Safety
     ///
-    /// - The user must ensure to provide a correct MMIO start address.
+    /// `mmio_start_addr` must be aligned and point to the PL011 register block for the lifetime of
+    /// the driver; the mapping must permit the register accesses performed by this driver.
     pub const unsafe fn new(mmio_start_addr: usize) -> Self {
         Self {
             registers: Registers::new(mmio_start_addr),
@@ -274,7 +275,10 @@ impl PL011UartInner {
         }
     }
 
-    /// Retrieve a character.
+    /// Retrieve one received character, optionally waiting for the RX FIFO to become nonempty.
+    ///
+    /// Carriage return is normalized to newline. Nonblocking mode returns `None` when no
+    /// character is available.
     fn read_char_converting(&mut self, blocking_mode: BlockingMode) -> Option<char> {
         // If RX FIFO is empty,
         if self.registers.FR.matches_all(FR::RXFE::SET) {
@@ -328,13 +332,15 @@ impl fmt::Write for PL011UartInner {
 //--------------------------------------------------------------------------------------------------
 
 impl PL011Uart {
+    /// Driver identifier used by the generic device-driver interface.
     pub const COMPATIBLE: &'static str = "BCM PL011 UART";
 
     /// Create an instance.
     ///
     /// # Safety
     ///
-    /// - The user must ensure to provide a correct MMIO start address.
+    /// `mmio_start_addr` must be aligned and point to the PL011 register block for the lifetime of
+    /// the driver; the mapping must permit the register accesses performed by this driver.
     pub const unsafe fn new(mmio_start_addr: usize) -> Self {
         Self {
             inner: NullLock::new(PL011UartInner::new(mmio_start_addr)),

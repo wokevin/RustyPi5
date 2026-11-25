@@ -10,6 +10,7 @@
 #[cfg(feature = "generated_symbols_available")]
 include!(env!("KERNEL_SYMBOLS_DEMANGLED_RS"));
 
+// This helper binary is used to link generated symbol data, not to run a kernel.
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     unimplemented!()

@@ -6,11 +6,14 @@
 
 #![no_std]
 
-/// Unit test container.
+/// Function and stable name passed to the custom kernel test harness.
+///
+/// The harness invokes `test_func` when it runs the registered case; this type
+/// does not catch panics or provide per-test setup and teardown.
 pub struct UnitTest {
-    /// Name of the test.
+    /// Name reported by the test harness.
     pub name: &'static str,
 
-    /// Function pointer to the test.
+    /// Zero-argument test body invoked by the harness.
     pub test_func: fn(),
 }

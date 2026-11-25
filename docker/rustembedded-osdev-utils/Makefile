@@ -9,17 +9,13 @@ TAG := 2021.12
 default: build_local
 
 build_local:
-	cp ../../Gemfile .
 	docker build                                           \
 	    --tag rustembedded/osdev-utils:$(TAG)              \
 	    --build-arg VCS_REF=`git rev-parse --short HEAD` .
-	rm Gemfile
 
 buildx_push:
-	cp ../../Gemfile .
 	docker buildx build                                    \
 	    --push                                             \
 	    --platform linux/arm64/v8,linux/amd64              \
 	    --tag rustembedded/osdev-utils:$(TAG)              \
 	    --build-arg VCS_REF=`git rev-parse --short HEAD` .
-	rm Gemfile

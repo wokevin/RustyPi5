@@ -4,9 +4,10 @@
 
 //! Architectural timer primitives.
 //!
-//! `bsp_host` uses `std::time::Instant` (wall-clock, hosted). `bsp_hyperv_x86` is bare-metal and
-//! cannot use `std`; for now it uses the CPU's `rdtsc` instruction as a rough monotonic counter,
-//! pending real APIC-timer/HPET calibration.
+//! `bsp_host` uses the hosted monotonic `std::time::Instant`. Generic timekeeping
+//! for bare-metal QEMU and Hyper-V x86 remains a placeholder: uptime is zero and
+//! generic timer IRQ delivery is not implemented. The QEMU network service has
+//! its own separately calibrated clock and polling timer.
 //!
 //! # Orientation
 //!

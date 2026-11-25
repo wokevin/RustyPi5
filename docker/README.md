@@ -9,3 +9,8 @@ exist in the sub-directories of this folder.
 
 These files may be of interest to those who want details about
 what will happen when docker is invoked.
+
+The `rustembedded-osdev-utils` image now supplies the Python ELF and serial
+packages used by the build and chainboot tools. To replace an older cached image,
+run `make build_local` from `docker/rustembedded-osdev-utils` before using the
+Docker-backed targets. Building it requires network access and can take time.

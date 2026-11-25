@@ -169,7 +169,9 @@ pub const fn timeout_irq() -> exception::asynchronous::IRQNumber {
     bsp::exception::asynchronous::irq_map::ARM_NS_PHYSICAL_TIMER
 }
 
-/// Program a timer IRQ to be fired after `delay` has passed.
+/// Program an IRQ for an absolute timer deadline measured from power-on.
+///
+/// Deadlines too large for the counter are logged and skipped.
 pub fn set_timeout_irq(due_time: Duration) {
     let counter_value_target: GenericTimerCounterValue = match due_time.try_into() {
         Err(msg) => {

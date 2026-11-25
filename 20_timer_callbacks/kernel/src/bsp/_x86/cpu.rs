@@ -100,13 +100,8 @@ pub fn cores() -> &'static [Cpu] {
     unsafe { &CORE_STORAGE[..NUM_CORES.load(Ordering::Acquire)] }
 }
 
-/// Alias kept for the `bsp::cpu::CORES`-shaped contract used elsewhere; prefer `cores()`.
-///
-/// # Note
-///
-/// Unlike the Raspberry Pi BSP, this can't be a `'static` fixed-size array constant, since the
-/// real core count isn't known until ACPI is parsed at runtime. Callers that previously did
-/// `bsp::cpu::CORES.iter()` should use `bsp::cpu::cores().iter()` instead.
+/// Return the current number of discovered cores, including the boot CPU.
+/// Before discovery this is one; use `cores()` to inspect online state.
 pub fn core_count() -> usize {
     NUM_CORES.load(Ordering::Acquire)
 }
@@ -152,6 +147,10 @@ pub fn hardware_apic_id() -> Result<u8, &'static str> {
     Ok((features.ebx >> 24) as u8)
 }
 
+/// Map the executing CPU's APIC ID to its discovered logical ID.
+///
+/// Panics if topology is not initialized, the APIC is unsupported, or the CPU
+/// was not discovered.
 pub fn current_core_id() -> CpuId {
     let hardware = hardware_apic_id().expect("Cannot identify executing CPU");
     assert!(DISCOVERED.load(Ordering::Acquire), "CPU topology not initialized");
@@ -160,13 +159,16 @@ pub fn current_core_id() -> CpuId {
     CpuId::new(index as u64)
 }
 
+/// Translate a logical CPU ID to its discovered APIC ID, if present.
 pub fn hardware_id_for(id: CpuId) -> Option<u8> { apic_id_for(id) }
 
+/// Choose an online secondary CPU for the demo shell, reserving CPU 0.
 pub fn user_cpu() -> Result<CpuId, &'static str> {
     crate::cpu::topology::select_user_cpu(cores().iter().map(|cpu| (cpu.id().raw() as usize, cpu.is_online())))
         .map(|index| CpuId::new(index as u64))
 }
 
+/// Panic if the current CPU is offline or reserved for kernel work.
 pub fn assert_user_cpu() {
     let id = current_core_id();
     assert!(crate::cpu::topology::user_eligible(id.raw() as usize, cores()[id.raw() as usize].is_online()),

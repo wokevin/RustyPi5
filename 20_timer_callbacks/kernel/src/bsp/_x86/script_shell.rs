@@ -80,6 +80,12 @@ fn execute(length: usize) {
     }
 }
 
+/// Initialize the shell session's script search path.
+///
+/// # Safety
+///
+/// Call only from the single ring-3 shell before using the script commands;
+/// the user mappings and syscall gate must already be active.
 #[link_section = ".user_text"]
 pub unsafe fn init() {
     let path = core::ptr::addr_of_mut!(PATH) as *mut u8;
@@ -91,6 +97,12 @@ pub unsafe fn init() {
     core::ptr::addr_of_mut!(PATH_LENGTH).write(index);
 }
 
+/// Update or display the session-local script search path.
+///
+/// # Safety
+///
+/// The shell must own its static session buffers, and `input` must be readable
+/// for `length` bytes without overlapping the mutable path buffer.
 #[link_section = ".user_text"]
 pub unsafe fn path(input: *const u8, length: usize) {
     let path = core::ptr::addr_of_mut!(PATH) as *mut u8;
@@ -115,6 +127,12 @@ pub unsafe fn path(input: *const u8, length: usize) {
     emit(NEWLINE.as_ptr(), NEWLINE.len());
 }
 
+/// Collect interactive script lines and execute on `.end` or discard on `.cancel`.
+///
+/// # Safety
+///
+/// The caller must be the sole shell session and provide a writable user buffer
+/// of at least 128 bytes for the duration of this call.
 #[link_section = ".user_text"]
 pub unsafe fn interactive(line: *mut u8) {
     emit(SCRIPT_HELP.as_ptr(), SCRIPT_HELP.len());
@@ -148,6 +166,12 @@ unsafe fn load(path: *const u8, length: usize) -> usize {
     user::user_syscall(user::SYS_SCRIPT_LOAD, request.as_ptr() as usize, core::mem::size_of_val(&request))
 }
 
+/// Load and execute a script by path or session-local search name.
+///
+/// # Safety
+///
+/// The caller must be the sole shell session and provide a readable user range
+/// of `length` bytes that remains valid until this function returns.
 #[link_section = ".user_text"]
 pub unsafe fn run(path: *const u8, length: usize) {
     if length == 0 || length > 127 { emit(RUN_USAGE.as_ptr(), RUN_USAGE.len()); return; }

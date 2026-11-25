@@ -722,14 +722,6 @@ diff -uNr 19_kernel_heap/kernel/src/time.rs 20_timer_callbacks/kernel/src/time.r
 +        Ok(())
 +    }
  }
-
-diff -uNr 19_kernel_heap/kernel/tests/boot_test_string.rb 20_timer_callbacks/kernel/tests/boot_test_string.rb
---- 19_kernel_heap/kernel/tests/boot_test_string.rb
-+++ 20_timer_callbacks/kernel/tests/boot_test_string.rb
-@@ -1,3 +1,3 @@
- # frozen_string_literal: true
-
--EXPECTED_PRINT = 'Echoing input now'
-+EXPECTED_PRINT = 'Once 5'
-
 ```
+
+The boot test expects the serial output `Once 5`.

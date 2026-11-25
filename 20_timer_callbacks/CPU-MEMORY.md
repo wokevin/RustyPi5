@@ -134,7 +134,7 @@ From `20_timer_callbacks`, clean-build and prepare the disk first:
 
 ```powershell
 .\run-qemu.ps1 -PrepareOnly
-python .\tools\cpu_boot_smoke.py
+python .\tests\integration\cpu_boot_smoke.py
 ```
 
 The boot test starts its own headless QEMU instances, checks monitor responsiveness,
@@ -152,7 +152,7 @@ Topology parser/policy tests compile the same source without the kernel harness:
 New-Item -ItemType Directory -Force .\target\topology-tests | Out-Null
 Remove-Item .\target\topology-tests\topology-tests.exe -ErrorAction SilentlyContinue
 Remove-Item .\target\topology-tests\topology-tests.pdb -ErrorAction SilentlyContinue
-rustc --edition=2021 --test .\tools\topology_tests.rs -o .\target\topology-tests\topology-tests.exe
+rustc --edition=2021 --test .\tests\topology_tests.rs -o .\target\topology-tests\topology-tests.exe
 .\target\topology-tests\topology-tests.exe
 ```
 
@@ -166,7 +166,7 @@ Queue tests compile the kernel's queue source directly:
 New-Item -ItemType Directory -Force .\target\interrupt-tests | Out-Null
 Remove-Item .\target\interrupt-tests\interrupt-tests.exe -ErrorAction SilentlyContinue
 Remove-Item .\target\interrupt-tests\interrupt-tests.pdb -ErrorAction SilentlyContinue
-rustc --edition=2021 --test .\tools\interrupt_tests.rs -o .\target\interrupt-tests\interrupt-tests.exe
+rustc --edition=2021 --test .\tests\interrupt_tests.rs -o .\target\interrupt-tests\interrupt-tests.exe
 .\target\interrupt-tests\interrupt-tests.exe
 ```
 

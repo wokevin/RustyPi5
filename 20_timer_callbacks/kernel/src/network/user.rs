@@ -20,6 +20,7 @@ const QUEUED: u8 = 1;
 const ACTIVE: u8 = 2;
 const COMPLETE: u8 = 3;
 
+/// One request slot shared between the shell and the CPU-0 network worker.
 struct Mailbox {
     state: u8,
     payload: [u8; MAX_PAYLOAD],
@@ -31,10 +32,15 @@ static MAILBOX: SpinLock<Mailbox> = SpinLock::new(Mailbox {
 });
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
 
+/// Enable or disable new submissions; existing requests must be completed separately.
 pub fn set_available(value: bool) { AVAILABLE.store(value, Ordering::Release); }
+/// Return whether the worker currently accepts new submissions.
 pub fn available() -> bool { AVAILABLE.load(Ordering::Acquire) }
 
+/// Parse and submit `IPv4 port text` to the single allowed peer.
+///
 /// The kernel copies and validates the whole request before submitting it.
+/// Returns a mailbox status code; only one uncollected request can exist.
 pub fn submit(command: &[u8]) -> usize {
     let command = match core::str::from_utf8(command) { Ok(text) => text, Err(_) => return INVALID };
     let mut parts = command.splitn(3, ' ');
@@ -64,6 +70,7 @@ pub fn submit(command: &[u8]) -> usize {
     })
 }
 
+/// Transfer a queued payload to the worker and mark it active.
 pub fn take_request(output: &mut [u8; MAX_PAYLOAD]) -> Option<usize> {
     MAILBOX.lock(|mail| {
         if mail.state != QUEUED { return None; }
@@ -73,6 +80,7 @@ pub fn take_request(output: &mut [u8; MAX_PAYLOAD]) -> Option<usize> {
     })
 }
 
+/// Complete a queued or active request; do nothing if there is no request.
 pub fn complete(result: usize) {
     MAILBOX.lock(|mail| {
         if mail.state == ACTIVE || mail.state == QUEUED {
@@ -82,6 +90,7 @@ pub fn complete(result: usize) {
     });
 }
 
+/// Retrieve and consume a completed result, or report pending or no request.
 pub fn result() -> usize {
     MAILBOX.lock(|mail| {
         if mail.state == COMPLETE {

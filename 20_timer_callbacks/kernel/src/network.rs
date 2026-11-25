@@ -19,10 +19,15 @@ pub mod user;
 
 use stack::{Event, Policy, Stack, MAX_FRAME};
 
+/// Exclusively owned Ethernet link used by the bounded polling service.
 pub trait Link {
+    /// Return the link's local Ethernet address.
     fn mac(&self) -> [u8; 6];
+    /// Report the current physical or emulated link state.
     fn link_up(&self) -> bool;
+    /// Submit a complete Ethernet frame or report a transmission failure.
     fn send(&mut self, frame: &[u8]) -> Result<(), &'static str>;
+    /// Copy one received frame into `output`, or return `None` if none is ready.
     fn receive(&mut self, output: &mut [u8; MAX_FRAME]) -> Option<usize>;
 }
 
@@ -34,6 +39,7 @@ impl Link for e1000::Device {
     fn receive(&mut self, output: &mut [u8; MAX_FRAME]) -> Option<usize> { self.receive(output) }
 }
 
+/// State of the one outstanding exchange; terminal states require a reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status { Idle, Waiting, Reply, TimedOut, Failed }
 
@@ -51,15 +57,19 @@ pub struct Network<L: Link> {
 }
 
 impl<L: Link> Network<L> {
+    /// Take ownership of a link with trusted policy and an initial probe nonce.
     pub fn new(link: L, nonce: u64, policy: Policy) -> Self {
         let stack = Stack::new(link.mac(), nonce, policy);
         Self { link, stack, status: Status::Idle, started: 0, last_time: 0,
             last_send: 0, input: [0; MAX_FRAME], output: [0; MAX_FRAME] }
     }
 
+    /// Return the current exchange state without polling the link.
     pub fn status(&self) -> Status { self.status }
+    /// Return cumulative received and dropped frame counts, respectively.
     pub fn counters(&self) -> (u64, u64) { (self.stack.received, self.stack.dropped) }
 
+    /// Prepare a nonempty payload for another exchange when no request is active.
     pub fn reset(&mut self, payload: &[u8]) -> Result<(), &'static str> {
         if self.status == Status::Waiting { return Err("Network request is busy"); }
         self.stack.cancel();
@@ -68,6 +78,9 @@ impl<L: Link> Network<L> {
         Ok(())
     }
 
+    /// Start an idle exchange at a monotonic millisecond timestamp.
+    ///
+    /// Link or transmit failure changes the state to `Failed`.
     pub fn start(&mut self, now_ms: u64) -> Result<(), &'static str> {
         if self.status != Status::Idle { return Err("Network probe already started"); }
         if !self.link.link_up() { return self.fail("Network link is down"); }
@@ -80,6 +93,7 @@ impl<L: Link> Network<L> {
 
     /// Process at most 16 frames per invocation so untrusted traffic cannot starve kernel work.
     /// Call repeatedly with elapsed monotonic time, including when no packet interrupts arrive.
+    /// Retries occur at one-second intervals and the exchange times out after five seconds.
     pub fn poll(&mut self, now_ms: u64) -> Result<Status, &'static str> {
         if self.status != Status::Waiting { return Ok(self.status); }
         if now_ms < self.last_time { return self.fail("Network clock moved backwards"); }
@@ -152,6 +166,7 @@ impl<L: Link> Network<L> {
 #[cfg(feature = "bsp_qemu_x86")]
 static POLL_DUE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// Mark polling as due from the network timer interrupt.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn handle_timer() {
     POLL_DUE.store(true, core::sync::atomic::Ordering::Release);
@@ -163,6 +178,7 @@ pub fn take_poll_due() -> bool {
     POLL_DUE.swap(false, core::sync::atomic::Ordering::AcqRel)
 }
 
+/// CPU-0 owner of the QEMU network device, calibrated clock and polling timer.
 #[cfg(feature = "bsp_qemu_x86")]
 pub struct Runtime {
     network: Network<e1000::Device>,
@@ -170,6 +186,10 @@ pub struct Runtime {
     timer_ticks: u32,
 }
 
+/// Initialize networking on CPU 0 with local IRQs masked.
+///
+/// Returns `Ok(None)` when no NIC is attached; unsupported hardware or failed
+/// initialization is an error. Start the timer separately after initialization.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn initialize() -> Result<Option<Runtime>, &'static str> {
     if crate::bsp::cpu::current_core_id().raw() != 0
@@ -192,6 +212,7 @@ pub fn initialize() -> Result<Option<Runtime>, &'static str> {
 
 #[cfg(feature = "bsp_qemu_x86")]
 impl Runtime {
+    /// Enable periodic polling and accept requests from the shell mailbox.
     pub fn start_timer(&self) {
         crate::bsp::apic::start_network_timer(self.timer_ticks);
         user::set_available(true);

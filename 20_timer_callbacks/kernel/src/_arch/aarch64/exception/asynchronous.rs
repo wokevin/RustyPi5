@@ -71,7 +71,10 @@ where
 // Public Code
 //--------------------------------------------------------------------------------------------------
 
-/// Returns whether IRQs are masked on the executing core.
+/// Returns whether IRQs are unmasked on the executing core.
+///
+/// This is the inverse of the function's name and of the x86 implementation.
+/// Callers must not assume consistent behavior across architectures until corrected.
 pub fn is_local_irq_masked() -> bool {
     !is_masked::<IRQ>()
 }

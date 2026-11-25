@@ -90,8 +90,9 @@ OBJCOPY_CMD = rust-objcopy \
     -O binary
 
 EXEC_QEMU          = $(QEMU_BINARY) -M $(QEMU_MACHINE_TYPE)
-EXEC_TEST_DISPATCH = ruby ../common/tests/dispatch.rb
-EXEC_MINIPUSH      = ruby ../common/serial/minipush.rb
+EXEC_TEST_DISPATCH = python3 ../common/tests/dispatch.py
+# Install host dependencies: python3 -m pip install -r ../requirements.txt
+EXEC_MINIPUSH      = python3 ../common/serial/minipush.py
 
 ##------------------------------------------------------------------------------
 ## Dockerization
@@ -175,7 +176,7 @@ endif
 ## Push the kernel to the real HW target
 ##------------------------------------------------------------------------------
 chainboot: $(KERNEL_BIN)
-	@$(DOCKER_CHAINBOOT) $(EXEC_MINIPUSH) $(DEV_SERIAL) $(KERNEL_BIN)
+	@$(EXEC_MINIPUSH) $(DEV_SERIAL) $(KERNEL_BIN)
 
 ##------------------------------------------------------------------------------
 ## Run clippy

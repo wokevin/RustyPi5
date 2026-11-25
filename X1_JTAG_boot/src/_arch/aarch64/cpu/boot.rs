@@ -26,6 +26,11 @@ global_asm!(
 /// The Rust entry of the `kernel` binary.
 ///
 /// The function is called from the assembly `_start` function.
+///
+/// # Safety
+///
+/// The assembly entry must have selected the boot core, cleared BSS, initialized the stack, and
+/// populated the architectural timer frequency before transferring control here.
 #[no_mangle]
 pub unsafe fn _start_rust() -> ! {
     crate::kernel_init()

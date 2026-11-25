@@ -19,6 +19,7 @@ static WAKE_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 static COMPLETED: AtomicU64 = AtomicU64::new(0);
 static SLEEPING: AtomicBool = AtomicBool::new(false);
 
+/// Initialize the worker on CPU 0 with local interrupts masked.
 pub fn init() -> Result<(), &'static str> {
 	if bsp::cpu::current_core_id().raw() != 0 {
 		return Err("Kernel worker must be initialized on CPU 0");
@@ -35,6 +36,10 @@ pub fn init() -> Result<(), &'static str> {
 	Ok(())
 }
 
+/// Enqueue work and notify CPU 0; reject requests when uninitialized or full.
+///
+/// Panics if the notification fails after the item was accepted, since silently
+/// losing the wakeup would leave accepted work stranded.
 pub fn submit(work: Work) -> Result<(), &'static str> {
 	if !READY.load(Ordering::Acquire) {
 		return Err("Kernel worker is not initialized");
@@ -55,6 +60,7 @@ pub fn submit(work: Work) -> Result<(), &'static str> {
 	Ok(())
 }
 
+/// Record and acknowledge a kernel-worker wakeup interrupt.
 pub fn handle_wakeup() {
 	WAKE_INTERRUPTS.fetch_add(1, Ordering::Release);
 	bsp::apic::end_of_interrupt();
@@ -120,6 +126,9 @@ fn verify_irq_restore() {
 	crate::info!("Hardware IRQ mask/restore verification PASS on CPU 0");
 }
 
+/// Run CPU 0's work and network-poll loop, sleeping when both are idle.
+///
+/// Requires prior worker initialization and never returns.
 pub fn run(mut network: Option<crate::network::Runtime>) -> ! {
 	assert_eq!(bsp::cpu::current_core_id().raw(), 0);
 	assert!(READY.load(Ordering::Acquire));

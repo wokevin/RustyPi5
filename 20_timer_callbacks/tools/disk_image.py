@@ -18,24 +18,29 @@ DISK_SECTORS = ROOT_START + ROOT_SECTORS + 2048
 ROOT_TYPE = uuid.UUID("57a01418-268e-4cb0-9e97-783acd856305").bytes_le
 ESP_TYPE = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").bytes_le
 MAGIC = b"RPI5FS01"
+JOURNAL_MARKER = b"RPI5JNL1" + bytes(SECTOR - 8)
 DATA_START = 11
 
 
 def crc(data):
+    """Return the unsigned CRC-32 used by GPT and filesystem metadata."""
     return zlib.crc32(data) & 0xFFFFFFFF
 
 
 def write_at(stream, offset, data):
+    """Write bytes at an absolute byte offset in a seekable image stream."""
     stream.seek(offset)
     stream.write(data)
 
 
 def partition(kind, start, count, label):
+    """Encode a GPT partition entry with a fresh unique partition identifier."""
     return struct.pack("<16s16sQQQ72s", kind, uuid.uuid4().bytes_le,
                        start, start + count - 1, 0, label.encode("utf-16le"))
 
 
 def gpt_header(current, backup, entries_lba, entries, disk_id):
+    """Build a checksummed GPT header for the fixed image geometry."""
     header = bytearray(SECTOR)
     struct.pack_into("<8sIIIIQQQQ16sQIII", header, 0, b"EFI PART", 0x10000,
                      92, 0, 0, current, backup, 34, DISK_SECTORS - 34,
@@ -45,6 +50,7 @@ def gpt_header(current, backup, entries_lba, entries, disk_id):
 
 
 def format_root(stream):
+    """Initialize filesystem metadata and seed files in a newly created image."""
     entries = [
         ("", 0, 1, 0, 0o755, b""),
         ("programs", 0, 1, 0, 0o750, b""),
@@ -66,6 +72,7 @@ def format_root(stream):
     struct.pack_into("<8sIIQIIII", superblock, 0, MAGIC, 1, BLOCK,
                      ROOT_BLOCKS, len(entries), 3, DATA_START, 0)
     struct.pack_into("<I", superblock, 40, crc(superblock[:40]))
+    superblock[SECTOR:2 * SECTOR] = JOURNAL_MARKER
     write_at(stream, base, superblock)
     inode_bitmap = bytearray(BLOCK)
     block_bitmap = bytearray(BLOCK)
@@ -93,6 +100,7 @@ def format_root(stream):
 
 
 def fat_entry(name, attr, cluster, size=0):
+    """Encode a FAT directory entry with an already formatted 8.3 name."""
     record = bytearray(32)
     record[:11] = name
     record[11] = attr
@@ -102,6 +110,7 @@ def fat_entry(name, attr, cluster, size=0):
 
 
 def check_image_path(path):
+    """Accept only regular .img paths, rejecting device names and final symlinks."""
     path = Path(path)
     reserved = {"CON", "PRN", "AUX", "NUL"}
     reserved.update(f"{prefix}{number}" for prefix in ("COM", "LPT") for number in range(10))
@@ -114,6 +123,7 @@ def check_image_path(path):
 
 
 def read_boot_files(shim, kernel):
+    """Read both boot artifacts and reject content exceeding the ESP capacity."""
     if not shim or not kernel:
         raise ValueError("Both a UEFI shim and kernel ELF are required")
     files = [(b"BOOTX64 EFI", Path(shim).read_bytes()),
@@ -125,11 +135,26 @@ def read_boot_files(shim, kernel):
 
 
 def update_boot(stream, shim, kernel):
+    """Validate the existing image and replace its EFI boot files in place.
+
+    This update is not transactional; an interrupted write may require retrying.
+    """
     validate_disk(stream)
     write_boot(stream, read_boot_files(shim, kernel))
 
 
+def enable_journal(stream):
+    """Mark empty reserved journal sectors, or reject an unsupported migration."""
+    stream.seek((ROOT_START + 1) * SECTOR)
+    reserved = stream.read(7 * SECTOR)
+    if reserved == bytes(7 * SECTOR):
+        write_at(stream, (ROOT_START + 1) * SECTOR, JOURNAL_MARKER)
+    elif reserved[:SECTOR] != JOURNAL_MARKER:
+        raise ValueError("Reserved journal space is not empty; refusing migration")
+
+
 def write_boot(stream, files):
+    """Rewrite the fixed FAT32 ESP from validated 8.3 boot names and contents."""
     reserved, fat_sectors = 32, 1024
     data_sector = reserved + 2 * fat_sectors
     fat = bytearray(fat_sectors * SECTOR)
@@ -173,6 +198,11 @@ def write_boot(stream, files):
 
 
 def validate_disk(stream):
+    """Check the expected primary GPT and root geometry before an image update.
+
+    A pending journal defers root-superblock validation to guest recovery. This
+    is a format check, not an authenticity check or complete filesystem fsck.
+    """
     stream.seek(0, os.SEEK_END)
     if stream.tell() != DISK_SECTORS * SECTOR:
         raise ValueError("Unsupported disk size; refusing to update")
@@ -195,6 +225,12 @@ def validate_disk(stream):
             raise ValueError("Unexpected partition layout; refusing to update")
     stream.seek(ROOT_START * SECTOR)
     superblock = stream.read(SECTOR)
+    marker = stream.read(SECTOR)
+    journal_header = stream.read(SECTOR)
+    if marker not in (bytes(SECTOR), JOURNAL_MARKER):
+        raise ValueError("Invalid journal marker; refusing to update")
+    if marker == JOURNAL_MARKER and journal_header != bytes(SECTOR):
+        return  # The guest must recover before the superblock can be validated.
     if (superblock[:8] != MAGIC or crc(superblock[:40]) != struct.unpack_from("<I", superblock, 40)[0]
             or struct.unpack_from("<IIQ", superblock, 8) != (1, BLOCK, ROOT_BLOCKS)
             or not 1 <= struct.unpack_from("<I", superblock, 24)[0] <= 256
@@ -203,6 +239,10 @@ def validate_disk(stream):
 
 
 def create_disk(path, shim, kernel):
+    """Exclusively create and sync a disk image; never truncate an existing path.
+
+    A failure after creation can leave a partial image for the caller to handle.
+    """
     path = check_image_path(path)
     files = read_boot_files(shim, kernel)
     # Exclusive creation: never truncate an existing image, even on a failed build.
@@ -229,11 +269,13 @@ def create_disk(path, shim, kernel):
 
 
 def main():
+    """Run the create or in-place boot-update command and report its image path."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["create", "update-boot"])
     parser.add_argument("image", type=Path)
     parser.add_argument("--shim", required=True, type=Path)
     parser.add_argument("--kernel", required=True, type=Path)
+    parser.add_argument("--enable-journal", action="store_true", help="enable the journal on a disposable legacy image")
     args = parser.parse_args()
     args.image = check_image_path(args.image)
     if args.operation == "create":
@@ -241,6 +283,8 @@ def main():
     else:
         with args.image.open("r+b") as stream:
             update_boot(stream, args.shim, args.kernel)
+            if args.enable_journal:
+                enable_journal(stream)
             stream.flush()
             os.fsync(stream.fileno())
     print(f"{args.operation}: {args.image}")

@@ -9,11 +9,10 @@
 //!
 //! # Safety
 //!
-//! - This driver assumes the framebuffer's physical address is still identity-mapped and
-//!   writable, exactly as it was under UEFI boot services. This holds today only because the
-//!   kernel has not yet built its own page tables; once it does, the framebuffer region must be
-//!   explicitly mapped (writable, no-execute) or every `put_pixel` call here becomes an
-//!   instant page fault.
+//! - The framebuffer and its handoff information must remain identity-mapped and
+//!   accessible in every page table used while this driver runs. The framebuffer
+//!   must be writable and unavailable to untrusted user code; an invalid mapping
+//!   can fault the kernel.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -87,8 +86,7 @@ pub fn put_pixel(x: u32, y: u32, color: Color) {
 		return;
 	}
 
-	// SAFETY: see this module's top-level doc comment -- relies on the framebuffer still being
-	// identity-mapped and writable, true only before the kernel builds its own page tables.
+	// SAFETY: the boot and page-table setup must keep the framebuffer identity-mapped and writable.
 	unsafe {
 		let pixel_ptr = (info.base as *mut u32).add(offset);
 		let word = if info.bgr {

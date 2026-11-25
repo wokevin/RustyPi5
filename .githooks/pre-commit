@@ -1,40 +1,147 @@
-#!/usr/bin/env ruby
-# frozen_string_literal: true
+#!/usr/bin/env python3
+"""Validate staged copyright headers and formatting without touching the worktree or index."""
 
-# SPDX-License-Identifier: MIT OR Apache-2.0
-#
-# Copyright (c) 2018-2023 Andre Richter <andre.o.richter@gmail.com>
+from __future__ import annotations
 
-require_relative '../utils/devtool/copyright'
+import os
+import re
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
 
-def copyright_check(staged_files)
-    source_files_exts = ['.S', '.rs', '.rb']
 
-    staged_files = staged_files.select do |f|
-        next if f.include?('build.rs')
-        next if f.include?('boot_test_string.rb')
+COPYRIGHT_EXTENSIONS = {".S", ".rs"}
 
-        f.include?('Makefile') ||
-            f.include?('Dockerfile') ||
-            source_files_exts.include?(File.extname(f))
-    end
-    return true if staged_files.empty?
 
-    copyright_check_files(staged_files)
-end
+def run(
+    command: List[str], *, cwd: Path, input_bytes: Optional[bytes] = None
+) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(command, cwd=cwd, input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    except OSError as error:
+        raise RuntimeError(f"Could not run {command[0]}: {error}") from error
 
-## -------------------------------------------------------------------------------------------------
-## Execution starts here
-## -------------------------------------------------------------------------------------------------
-staged_files = `git --no-pager diff --name-only --cached --diff-filter=d`.split(/\n/)
-root_dir = `git rev-parse --show-toplevel`.strip
 
-# Copyright must be fixed manually.
-exit(1) unless copyright_check(staged_files)
+def staged_paths(root: Path) -> List[str]:
+    result = run(["git", "diff", "--cached", "--name-only", "--diff-filter=d", "-z"], cwd=root)
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode(errors="replace").strip() or "Could not list staged files")
+    return [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
 
-# Brute-force format. Don't care if it affects non-staged files as well, since we only add back the
-# staged ones.
-Dir.chdir(root_dir) { system('ruby utils/devtool.rb fmt') }
 
-staged_files.each { |f| system("git add #{f}") }
-exit(0)
+def staged_blob(root: Path, path: str) -> bytes:
+    result = run(["git", "show", f":{path}"], cwd=root)
+    if result.returncode:
+        raise RuntimeError(f"Could not read staged content for {path}: {result.stderr.decode(errors='replace').strip()}")
+    return result.stdout
+
+
+def staged_modes(root: Path) -> Dict[str, bytes]:
+    result = run(["git", "ls-files", "--stage", "-z"], cwd=root)
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode(errors="replace").strip() or "Could not inspect staged file modes")
+    modes = {}
+    for record in result.stdout.split(b"\0"):
+        if not record:
+            continue
+        metadata, separator, path = record.partition(b"\t")
+        if not separator:
+            continue
+        mode, _object_id, stage = metadata.split()
+        if stage == b"0":
+            modes[os.fsdecode(path)] = mode
+    return modes
+
+
+def has_current_copyright(content: bytes, year: int) -> bool:
+    text = content.decode("utf-8", errors="replace")
+    return any(str(year) in re.findall(r"\d{4}", line) for line in text.splitlines() if "Copyright" in line)
+
+
+def has_copyright_header(path: str) -> bool:
+    if "build.rs" in path:
+        return False
+    return "Makefile" in path or "Dockerfile" in path or Path(path).suffix in COPYRIGHT_EXTENSIONS
+
+
+def format_kind(path: str) -> Optional[str]:
+    if Path(path).suffix == ".rs":
+        return "rust"
+    if Path(path).parent == Path(".") and Path(path).suffix in {".json", ".yml"}:
+        return "prettier"
+    return None
+
+
+def formatted_content(root: Path, path: str, content: bytes, kind: str) -> bytes:
+    if kind == "rust":
+        result = run(["rustfmt", "--emit", "stdout", "--edition", "2021"], cwd=root, input_bytes=content)
+    else:
+        package = root / "node_modules" / "prettier"
+        entrypoints = (package / "bin" / "prettier.cjs", package / "bin-prettier.js")
+        entrypoint = next((candidate for candidate in entrypoints if candidate.is_file()), None)
+        executable = root / "node_modules" / ".bin" / ("prettier.exe" if os.name == "nt" else "prettier")
+        if entrypoint is not None:
+            command = ["node", str(entrypoint), "--stdin-filepath", path]
+        elif executable.is_file():
+            command = [str(executable), "--stdin-filepath", path]
+        elif os.name == "nt":
+            raise RuntimeError("Cannot safely invoke Windows Prettier batch wrappers; install the npm package locally")
+        else:
+            command = ["prettier", "--stdin-filepath", path]
+        result = run(command, cwd=root, input_bytes=content)
+    if result.returncode:
+        detail = result.stderr.decode(errors="replace").strip()
+        raise RuntimeError(f"Formatting check failed for {path}: {detail or result.returncode}")
+    return result.stdout
+
+
+def run_hook(
+    root: Path,
+    *,
+    paths: Optional[List[str]] = None,
+    modes: Optional[Dict[str, bytes]] = None,
+    blob_reader: Callable = staged_blob,
+    formatter: Callable = formatted_content,
+) -> int:
+    staged = staged_paths(root) if paths is None else paths
+    file_modes = staged_modes(root) if paths is None else (modes or {})
+    year = date.today().year
+    try:
+        for path in staged:
+            if file_modes.get(path) == b"120000":
+                continue
+            if has_copyright_header(path) and not has_current_copyright(blob_reader(root, path), year):
+                print(f"Copyright header for {path} must include {year}", file=sys.stderr)
+                return 1
+        for path in staged:
+            if file_modes.get(path) == b"120000":
+                continue
+            kind = format_kind(path)
+            if kind is None:
+                continue
+            original = blob_reader(root, path)
+            if formatter(root, path, original, kind) != original:
+                print(f"Staged file is not formatted: {path} (run python3 utils/devtool.py fmt)", file=sys.stderr)
+                return 1
+    except RuntimeError as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+def main() -> int:
+    try:
+        root_result = subprocess.run(["git", "rev-parse", "--show-toplevel"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        if root_result.returncode:
+            print(root_result.stderr.decode(errors="replace").strip() or "Not inside a Git repository", file=sys.stderr)
+            return 1
+        return run_hook(Path(os.fsdecode(root_result.stdout.strip())))
+    except (OSError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

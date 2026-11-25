@@ -7,6 +7,11 @@ use proc_macro2::Span;
 use quote::quote;
 use syn::{parse_macro_input, Ident, ItemFn};
 
+/// Register a zero-argument function body as a `test_types::UnitTest` case.
+///
+/// The attribute arguments are ignored. The input function is converted into a
+/// test-container constant named from the function; the custom test framework
+/// discovers that constant through `#[test_case]`.
 #[proc_macro_attribute]
 pub fn kernel_test(_attr: TokenStream, input: TokenStream) -> TokenStream {
     let f = parse_macro_input!(input as ItemFn);

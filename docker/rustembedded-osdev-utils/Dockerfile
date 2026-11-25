@@ -13,9 +13,6 @@ LABEL org.label-schema.vcs-ref=$VCS_REF \
 
 LABEL maintainer="The resources team <resources@teams.rust-embedded.org>, Andre Richter <andre.o.richter@gmail.com>"
 
-# Ruby gems
-COPY Gemfile .
-
 RUN set -ex;                                      \
     tempPkgs='                                    \
         automake                                  \
@@ -39,9 +36,11 @@ RUN set -ex;                                      \
         libusb-1.0.0-dev                          \
         locales                                   \
         python3                                   \
-        ruby                                      \
-        ruby-dev                                  \
+        python3-pip                               \
+        python3-serial                            \
     ;                                             \
+    # Match the translation tool's minimum ELF parser version.
+    python3 -m pip install 'pyelftools>=0.29';      \
     # GCC AArch64 tools
     if [ "$(uname -m)" = "aarch64" ]; then wget ${GCC_AARCH64}; else wget ${GCC_X86_64}; fi; \
     tar -xf gcc-arm-10*;                                                                     \
@@ -51,10 +50,6 @@ RUN set -ex;                                      \
         gcc-arm-10*/bin/aarch64-none-elf-nm                                                  \
         /usr/local/bin/;                                                                     \
     rm -rf gcc-arm-10*;                                                                      \
-    # Ruby dependencies
-    gem install bundler;                             \
-    bundle config set --local without 'development'; \
-    bundle install --retry 3;                        \
     # QEMU
     git clone https://gitlab.com/qemu-project/qemu.git;        \
     cd qemu;                                                   \
@@ -86,8 +81,7 @@ RUN locale-gen en_US.UTF-8
 
 ENV LANG=en_US.UTF-8   \
     LANGUAGE=en_US:en  \
-    LC_ALL=en_US.UTF-8 \
-    RUBYOPT=-W0
+    LC_ALL=en_US.UTF-8
 
 # Openocd
 COPY rpi3.cfg /openocd/

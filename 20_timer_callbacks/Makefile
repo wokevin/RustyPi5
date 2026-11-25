@@ -106,7 +106,7 @@ KERNEL_ELF_RAW_DEPS = $(filter-out %: ,$(file < $(KERNEL_ELF_RAW).d)) $(KERNEL_M
 
 ##------------------------------------------------------------------------------
 ## Translation tables: precompute the kernel translation tables and patch them
-## into the kernel ELF (Python port of the legacy Ruby tool; no Ruby dependency)
+## into the kernel ELF.
 ##------------------------------------------------------------------------------
 TT_TOOL_PATH = tools/translation_tools
 
@@ -145,10 +145,11 @@ OBJCOPY_CMD = rust-objcopy \
     --strip-all            \
     -O binary
 
+PYTHON             ?= python3
 EXEC_QEMU          = $(QEMU_BINARY) -M $(QEMU_MACHINE_TYPE) -smp $(QEMU_SMP)
-EXEC_TEST_DISPATCH = python3 ../common/tests/dispatch.py
-EXEC_MINIPUSH      = python3 ../common/serial/minipush.py
-EXEC_TT_TOOL       = .venv/bin/python3 $(TT_TOOL_PATH)/main.py
+EXEC_TEST_DISPATCH = $(PYTHON) ../common/tests/dispatch.py
+EXEC_MINIPUSH      = $(PYTHON) ../common/serial/minipush.py
+EXEC_TT_TOOL       = $(PYTHON) $(TT_TOOL_PATH)/main.py
 
 
 

@@ -39,7 +39,10 @@ pub mod interface {
     }
 }
 
-/// Tpye to be used as an optional callback after a driver's init() has run.
+/// Callback invoked after a device driver's `init` method succeeds.
+///
+/// The callback may perform board-specific hardware setup with system-wide effects. Its caller
+/// must ensure the driver's documented preconditions are met before invoking it.
 pub type DeviceDriverPostInitCallback = unsafe fn() -> Result<(), &'static str>;
 
 /// A descriptor for device drivers.
@@ -105,6 +108,9 @@ impl DriverManager {
     }
 
     /// Register a device driver with the kernel.
+    ///
+    /// Registration must finish before [`init_drivers`](Self::init_drivers) is called. The fixed
+    /// registry holds at most five drivers; registering beyond that capacity panics.
     pub fn register_driver(&self, descriptor: DeviceDriverDescriptor) {
         self.inner.lock(|inner| {
             inner.descriptors[inner.next_index] = Some(descriptor);

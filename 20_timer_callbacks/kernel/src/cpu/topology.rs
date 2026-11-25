@@ -2,6 +2,7 @@
 
 //! Bounded xAPIC topology and dedicated-kernel-CPU placement policy.
 
+/// Fixed-capacity list of enabled xAPIC IDs, finalized with the boot CPU first.
 pub struct Topology<const N: usize> {
     ids: [u8; N],
     count: usize,
@@ -10,6 +11,7 @@ pub struct Topology<const N: usize> {
 }
 
 impl<const N: usize> Topology<N> {
+    /// Start collecting firmware entries for the given boot APIC ID.
     pub fn new(boot: u8) -> Self {
         Self {
             ids: [0; N],
@@ -19,6 +21,8 @@ impl<const N: usize> Topology<N> {
         }
     }
 
+    /// Add an enabled APIC ID; disabled entries are ignored.
+    /// Duplicate enabled IDs and capacity exhaustion are errors.
     pub fn add(&mut self, id: u8, enabled: bool) -> Result<(), &'static str> {
         if !enabled {
             return Ok(());
@@ -37,6 +41,7 @@ impl<const N: usize> Topology<N> {
         Ok(())
     }
 
+    /// Require the boot CPU and place it at logical index zero.
     pub fn finish(mut self) -> Result<Self, &'static str> {
         if !self.boot_seen {
             return Err("Boot CPU absent from enabled firmware topology");
@@ -49,20 +54,28 @@ impl<const N: usize> Topology<N> {
         Ok(self)
     }
 
+    /// Return the collected APIC IDs; boot-first ordering follows `finish`.
     pub fn ids(&self) -> &[u8] {
         &self.ids[..self.count]
     }
 }
 
+/// Reserve logical CPU zero for kernel work and require an online secondary.
 pub fn user_eligible(logical_id: usize, online: bool) -> bool {
     logical_id != 0 && online
 }
 
+/// Select the first eligible CPU in iterator order, or report that none exists.
 pub fn select_user_cpu(online: impl Iterator<Item = (usize, bool)>) -> Result<usize, &'static str> {
     online.filter(|(id, ready)| user_eligible(*id, *ready)).map(|(id, _)| id).next()
         .ok_or("Dedicated kernel CPU requires at least one online secondary CPU; use -Smp 2 or greater")
 }
 
+/// Parse bounded MADT entries, emitting each local APIC ID and enabled flag.
+///
+/// Rejects malformed entries and enabled x2APIC entries. The caller must supply
+/// a complete, otherwise validated table; this parser does not verify its checksum.
+/// Emission may already have occurred if a later entry or callback fails.
 pub fn parse_madt(
     bytes: &[u8],
     mut emit: impl FnMut(u8, bool) -> Result<(), &'static str>,

@@ -32,7 +32,9 @@ struct MemoryManagementUnit;
 // Public Definitions
 //--------------------------------------------------------------------------------------------------
 
+/// Translation-table coverage for a 512 MiB region.
 pub type Granule512MiB = TranslationGranule<{ 512 * 1024 * 1024 }>;
+/// Translation granule used for 64 KiB pages.
 pub type Granule64KiB = TranslationGranule<{ 64 * 1024 }>;
 
 /// Constants for indexing the MAIR_EL1.

@@ -169,8 +169,9 @@ impl<'irq_context> IRQContext<'irq_context> {
 
 /// Executes the provided closure while IRQs are masked on the executing core.
 ///
-/// While the function temporarily changes the HW state of the executing core, it restores it to the
-/// previous state before returning, so this is deemed safe.
+/// The previous hardware mask is restored after the closure returns normally.
+/// This does not synchronize other CPUs, and restoration is not guarded against
+/// unwinding from the closure.
 #[inline(always)]
 pub fn exec_with_irq_masked<T>(f: impl FnOnce() -> T) -> T {
     let saved = local_irq_mask_save();

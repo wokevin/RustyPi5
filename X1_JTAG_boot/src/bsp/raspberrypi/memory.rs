@@ -12,7 +12,9 @@
 #[rustfmt::skip]
 pub(super) mod map {
 
+    /// GPIO register block offset from the peripheral MMIO base.
     pub const GPIO_OFFSET:         usize = 0x0020_0000;
+    /// PL011 UART register block offset from the peripheral MMIO base.
     pub const UART_OFFSET:         usize = 0x0020_1000;
 
     /// Physical devices.

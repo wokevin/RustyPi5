@@ -2,16 +2,19 @@
 .SYNOPSIS
     Clean-builds and boots the x86_64 kernel with networking off or an isolated host-only test peer.
 .DESCRIPTION
-    Uses bsp_qemu_x86 and the existing UEFI shim. The dedicated GPT disk has a
-    FAT32 EFI partition and a read-only RustyPi5FS root. Python 3 is required.
-    Builds always clean their build artifacts, never the disk. -CreateDisk is
-    required for first use and refuses to overwrite an existing image.
-    The persistent disk is rustypi5.img beside this script; serial output,
-    QEMU diagnostics and packet capture live in target\qemu-x86_64.
+    Uses bsp_qemu_x86 and the existing UEFI shim. Python 3 is required.
+    By default, creates and reuses a disposable test disk under target, with
+    persistent guest writes and isolated build output, firmware and logs.
+    Journal-enabled disks support file and directory creation and deletion, and
+    writefile/append with a 6 KiB final file limit.
+    -UseExistingDisk instead uses rustypi5.img with QEMU snapshot protection.
+    -CreateDisk refuses an existing image.
     Defaults to four virtual CPUs: the detected boot CPU is reserved for kernel
     services. At least one online secondary CPU is required for the user shell.
 .EXAMPLE
-    .\run-qemu.ps1 -CreateDisk
+    .\run-qemu.ps1
+.EXAMPLE
+    .\run-qemu.ps1 -TestName another-test
 .EXAMPLE
     .\run-qemu.ps1 -NetworkMode HostOnly
     # The launcher starts a loopback-only Ethernet echo peer; there is no WAN backend.
@@ -26,7 +29,11 @@ param(
     [string]$NetworkMode = "Off",
     [switch]$Headless,
     [switch]$PrepareOnly,
-    [switch]$CreateDisk
+    [switch]$CreateDisk,
+    [ValidatePattern('^[A-Za-z0-9_-]+$')]
+    [string]$TestName,
+    [switch]$PersistentTestDisk,
+    [switch]$UseExistingDisk
 )
 
 $ErrorActionPreference = "Stop"
@@ -57,12 +64,20 @@ foreach ($file in @($firmwareCode, $firmwareTemplate)) {
 $repoRoot = (Resolve-Path "$PSScriptRoot\..").Path
 $shimDir = Join-Path $repoRoot "Shims\hyperv-shim"
 $kernelDir = Join-Path $PSScriptRoot "kernel"
+if ($UseExistingDisk -and ($TestName -or $PersistentTestDisk)) {
+    throw "-UseExistingDisk cannot be combined with test disk options."
+}
 $runDir = Join-Path $PSScriptRoot "target\qemu-x86_64"
+$diskImage = Join-Path $PSScriptRoot "rustypi5.img"
+if (-not $UseExistingDisk) {
+    if (-not $TestName) { $TestName = "default" }
+    $runDir = Join-Path $PSScriptRoot "target\qemu-test-$TestName"
+    $diskImage = Join-Path $runDir "rustypi5-test.img"
+}
 $shimTarget = Join-Path $runDir "shim"
 $kernelTarget = Join-Path $runDir "kernel"
 $shimEfi = Join-Path $shimTarget "x86_64-unknown-uefi\debug\hyperv-shim.efi"
 $kernelElf = Join-Path $kernelTarget "x86_64-unknown-none\release\RustyPi5"
-$diskImage = Join-Path $PSScriptRoot "rustypi5.img"
 $diskTool = Join-Path $PSScriptRoot "tools\disk_image.py"
 $hostPeer = Join-Path $PSScriptRoot "tools\network_host_peer.py"
 $firmwareVars = Join-Path $runDir "OVMF_VARS.fd"
@@ -91,8 +106,11 @@ if (Test-Path -LiteralPath $diskImage) {
 if ($CreateDisk -and (Test-Path -LiteralPath $diskImage)) {
     throw "Disk already exists: $diskImage. -CreateDisk never overwrites an image."
 }
-if (-not $CreateDisk -and -not (Test-Path -LiteralPath $diskImage -PathType Leaf)) {
-    throw "Disk not found: $diskImage. Use -CreateDisk once to explicitly create it."
+if (-not (Test-Path -LiteralPath $diskImage -PathType Leaf)) {
+    if ($UseExistingDisk -and -not $CreateDisk) {
+        throw "Disk not found: $diskImage. Use -CreateDisk to explicitly create it."
+    }
+    $CreateDisk = $true
 }
 if ($NetworkMode -eq "HostOnly" -and -not (Test-Path -LiteralPath $hostPeer -PathType Leaf)) {
     throw "Host-only network peer not found: $hostPeer"
@@ -156,7 +174,9 @@ if (Test-Path -LiteralPath $diskImage) {
     $diskCheck = [IO.File]::Open($diskImage, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     $diskCheck.Dispose()
 }
-& $python $diskTool $diskOperation $diskImage --shim $shimEfi --kernel $kernelElf
+$diskArgs = @($diskOperation, $diskImage, '--shim', $shimEfi, '--kernel', $kernelElf)
+if (-not $UseExistingDisk) { $diskArgs += '--enable-journal' }
+& $python $diskTool @diskArgs
 if ($LASTEXITCODE -ne 0) { throw "Disk preparation failed. Root partition was not reformatted." }
 if (-not (Test-Path -LiteralPath $firmwareVars)) {
     Copy-Item -LiteralPath $firmwareTemplate -Destination $firmwareVars
@@ -193,6 +213,8 @@ if ($NetworkMode -ne "Off") {
         "-object", "filter-dump,id=capture0,netdev=net0,file=$($packetCapture.Replace(',', ',,'))"
     )
 }
+$diskSnapshot = ""
+if ($UseExistingDisk) { $diskSnapshot = "snapshot=on," }
 $qemuArgs = @(
     "-name", "RustyPi5-QEMU",
     "-machine", "pc",
@@ -202,7 +224,7 @@ $qemuArgs = @(
     "-m", "512",
     "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=$($firmwareCode.Replace(',', ',,'))",
     "-drive", "if=pflash,format=raw,unit=1,file=$($firmwareVars.Replace(',', ',,'))",
-    "-drive", "if=ide,index=0,media=disk,format=raw,snapshot=on,file=$($diskImage.Replace(',', ',,'))",
+    "-drive", "if=ide,index=0,media=disk,format=raw,${diskSnapshot}file=$($diskImage.Replace(',', ',,'))",
     "-boot", "order=c,menu=off",
     "-chardev", "stdio,id=com1,signal=off,logfile=$($serialLog.Replace(',', ',,'))",
     "-serial", "chardev:com1",
@@ -223,6 +245,8 @@ if ($NetworkMode -eq "HostOnly") {
 if ($NetworkMode -ne "Off") {
     Write-Host "RustyPi5 kernel firewall: default deny; UDP 10.0.2.15:49152 -> 10.0.2.2:8081 only."
 }
+Write-Host "Disk: $diskImage"
+if (-not $UseExistingDisk) { Write-Host "Persistent writes enabled for this disposable test disk." }
 Write-Host "Serial: $serialLog"
 Write-Host "Diagnostics: $qemuLog"
 if ($NetworkMode -ne "Off") { Write-Host "Packets: $packetCapture (overwritten each run)" }

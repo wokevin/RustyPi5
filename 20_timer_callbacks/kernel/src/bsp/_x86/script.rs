@@ -20,6 +20,7 @@ struct Token { kind: u8, start: usize, end: usize }
 #[derive(Clone, Copy)]
 struct Variable { start: usize, end: usize, value: i64 }
 
+/// Interpreter failure with a one-based source line and shell-translated category.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Error { pub line: usize, pub code: u8 }
 
@@ -30,6 +31,7 @@ pub const ARITHMETIC: u8 = 3;
 pub const LIMIT: u8 = 4;
 pub const LEXICAL: u8 = 5;
 
+/// Per-invocation parser and execution state; variables reference source spans.
 struct Parser {
     source: *const u8,
     length: usize,
@@ -335,7 +337,16 @@ impl Parser {
     }
 }
 
-/// The source must remain readable for `length` bytes until execution finishes.
+/// Execute a bounded C-style script with fresh variables and synchronous output.
+///
+/// Execution stops on the first error; already emitted output is not rolled back.
+/// The parser limits variable count, nesting and execution steps.
+///
+/// # Safety
+///
+/// `source` must remain valid and readable for `length` bytes throughout this
+/// call. `emit` must consume each supplied byte range synchronously and must not
+/// invalidate or mutate the source while the interpreter is using it.
 #[cfg_attr(not(test), link_section = ".user_text")]
 pub unsafe fn run(source: *const u8, length: usize, emit: fn(*const u8, usize)) -> Result<(), Error> {
     let mut parser = Parser {

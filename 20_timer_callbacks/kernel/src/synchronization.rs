@@ -46,13 +46,11 @@ pub mod interface {
     }
 }
 
-/// A pseudo-lock for teaching purposes.
+/// A local-IRQ-masking pseudo-lock, not a cross-core mutex.
 ///
-/// In contrast to a real Mutex implementation, does not protect against concurrent access from
-/// other cores to the contained data. This part is preserved for later lessons.
-///
-/// The lock will only be used as long as it is safe to do so, i.e. as long as the kernel is
-/// executing on a single core.
+/// The caller must ensure no other core can access the protected value while a
+/// closure runs. Local interrupt masking does not prevent concurrent access from
+/// other CPUs; use `SpinLock` for cross-core exclusion.
 pub struct IRQSafeNullLock<T>
 where
     T: ?Sized,
@@ -60,9 +58,10 @@ where
     data: UnsafeCell<T>,
 }
 
-/// A pseudo-lock that is RW during the single-core kernel init phase and RO afterwards.
+/// A pseudo-lock that is writable during kernel initialization and read-only afterwards.
 ///
-/// Intended to encapsulate data that is populated during kernel init when no concurrency exists.
+/// Initialization must serialize writers and readers externally; the state and
+/// IRQ assertions do not provide cross-core mutual exclusion.
 pub struct InitStateLock<T>
 where
     T: ?Sized,
@@ -80,7 +79,8 @@ where
 ///
 /// IRQs are masked on the local core while the lock is held, to prevent a local interrupt handler
 /// from trying to re-acquire a lock this core already holds (which would deadlock, since this is
-/// not a re-entrant lock).
+/// not a re-entrant lock). The closure must not unwind: lock release and interrupt restoration
+/// occur after it returns, without an unwind guard.
 pub struct SpinLock<T>
 where
     T: ?Sized,

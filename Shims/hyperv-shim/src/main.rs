@@ -1,3 +1,5 @@
+//! Minimal UEFI loader that stages the kernel ELF and hands off ACPI/framebuffer information.
+
 #![no_std]
 #![no_main]
 #![feature(abi_efiapi)]
@@ -214,6 +216,7 @@ const KERNEL_PATH_UTF16: &[u16] = &[
     'E' as u16, 'L' as u16, '.' as u16, 'E' as u16, 'L' as u16, 'F' as u16, 0,
 ];
 
+/// UEFI GUID in its in-memory field representation.
 #[repr(C)]
 struct Guid {
     data1: u32,
@@ -231,6 +234,7 @@ impl PartialEq for Guid {
     }
 }
 
+/// One UEFI system-table configuration entry mapping a GUID to its vendor table.
 #[repr(C)]
 struct ConfigurationTable {
     vendor_guid: Guid,
@@ -536,6 +540,7 @@ struct MemoryDescriptor {
 }
 
 impl MemoryDescriptor {
+    /// Return the exclusive end address of this page-aligned physical range.
     fn physical_end(&self) -> u64 {
         self.physical_start + self.number_of_pages * 4096
     }
@@ -809,6 +814,16 @@ unsafe fn load_elf_segments(
     Some(header.e_entry as usize)
 }
 
+/// UEFI application entry point that stages the kernel ELF and transfers control to it.
+///
+/// The boot-services phase locates firmware tables and protocols, loads the kernel at the fixed
+/// addresses specified by its ELF program headers, and then exits boot services before handoff.
+/// The kernel entry receives the ACPI RSDP address and a pointer to the static framebuffer info.
+///
+/// # Safety
+///
+/// UEFI must call this with a valid image handle and a live `EFI_SYSTEM_TABLE`; boot-service
+/// pointers and protocol tables must remain valid until `ExitBootServices` succeeds.
 #[no_mangle]
 pub extern "efiapi" fn efi_main(image_handle: *mut c_void, system_table: *mut c_void) -> usize {
     unsafe {
@@ -1072,6 +1087,7 @@ pub extern "efiapi" fn efi_main(image_handle: *mut c_void, system_table: *mut c_
     }
 }
 
+/// Report a minimal panic message and halt without relying on UEFI after handoff.
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     shim_print("[shim] PANIC");

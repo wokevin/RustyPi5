@@ -126,14 +126,17 @@ impl TimeManager {
         arch_time::resolution()
     }
 
-    /// The uptime since power-on of the device.
+    /// Return architecture-provided uptime.
     ///
-    /// This includes time consumed by firmware and bootloaders.
+    /// AArch64 includes firmware and bootloader time; the hosted clock starts on
+    /// first use. QEMU and Hyper-V x86 currently return a zero placeholder.
     pub fn uptime(&self) -> Duration {
         arch_time::uptime()
     }
 
-    /// Spin for a given duration.
+    /// Busy-wait for a duration where the architecture supplies a calibrated timer.
+    ///
+    /// Bare-metal x86 currently spins a fixed, uncalibrated number of iterations.
     pub fn spin_for(&self, duration: Duration) {
         arch_time::spin_for(duration)
     }
@@ -147,7 +150,10 @@ impl TimeManager {
         });
     }
 
-    /// Set a one-shot timeout.
+    /// Queue a one-shot callback relative to current uptime.
+    ///
+    /// The callback runs without the queue lock in timer-handler context. Generic
+    /// bare-metal x86 timeout delivery is currently a no-op.
     pub fn set_timeout_once(&self, delay: Duration, callback: TimeoutCallback) {
         let timeout = Timeout {
             due_time: self.uptime() + delay,
@@ -158,7 +164,11 @@ impl TimeManager {
         self.set_timeout(timeout);
     }
 
-    /// Set a periodic timeout.
+    /// Queue a repeating callback whose deadlines advance by `delay`.
+    ///
+    /// Callbacks run without the queue lock in timer-handler context. A zero
+    /// period never advances its deadline and can prevent the handler returning.
+    /// Generic bare-metal x86 timeout delivery is currently a no-op.
     pub fn set_timeout_periodic(&self, delay: Duration, callback: TimeoutCallback) {
         let timeout = Timeout {
             due_time: self.uptime() + delay,

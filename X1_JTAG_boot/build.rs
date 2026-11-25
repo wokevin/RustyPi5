@@ -1,5 +1,6 @@
 use std::{env, fs, process};
 
+// Tell Cargo to rerun the build script when a selected BSP linker script changes.
 fn main() {
     let ld_script_path = match env::var("LD_SCRIPT_PATH") {
         Ok(var) => var,

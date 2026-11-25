@@ -15,6 +15,7 @@ PEER_IP = bytes((10, 0, 2, 2))
 
 
 def checksum(data):
+    """Compute the Internet checksum over network-order words, padding odd input."""
     if len(data) % 2:
         data += b"\0"
     value = sum(struct.unpack("!" + "H" * (len(data) // 2), data))
@@ -24,6 +25,7 @@ def checksum(data):
 
 
 def exact(connection, count):
+    """Read exactly count bytes; return None on clean EOF or raise on truncation."""
     data = bytearray()
     while len(data) < count:
         part = connection.recv(count - len(data))
@@ -36,6 +38,7 @@ def exact(connection, count):
 
 
 def reply(frame):
+    """Build a response to an allowed ARP request or UDP echo frame, else None."""
     if len(frame) < 14 or frame[6:12] != GUEST_MAC:
         return None
     if frame[12:14] == b"\x08\x06":
@@ -75,6 +78,7 @@ def reply(frame):
 
 
 def main():
+    """Serve one loopback QEMU connection using length-prefixed Ethernet frames."""
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)

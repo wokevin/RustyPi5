@@ -20,7 +20,8 @@ use core::cell::UnsafeCell;
 pub mod interface {
 
     /// Any object implementing this trait guarantees exclusive access to the data wrapped within
-    /// the Mutex for the duration of the provided closure.
+    /// the Mutex for the duration of the provided closure. Implementations must uphold this
+    /// guarantee even when called from every execution context they expose.
     pub trait Mutex {
         /// The type of the data that is wrapped by this mutex.
         type Data;
@@ -37,6 +38,12 @@ pub mod interface {
 ///
 /// The lock will only be used as long as it is safe to do so, i.e. as long as the kernel is
 /// executing single-threaded, aka only running on a single core with interrupts disabled.
+///
+/// # Safety contract
+///
+/// Callers must uphold that single-core, non-reentrant access invariant for every call to
+/// [`lock`](interface::Mutex::lock). Concurrent or reentrant calls can create aliased mutable
+/// references to the contained value.
 pub struct NullLock<T>
 where
     T: ?Sized,
@@ -48,7 +55,10 @@ where
 // Public Code
 //--------------------------------------------------------------------------------------------------
 
+// SAFETY: Moving the wrapper moves only its UnsafeCell; T: Send permits moving the contained data.
 unsafe impl<T> Send for NullLock<T> where T: ?Sized + Send {}
+// SAFETY: Shared access is only sound under NullLock's documented single-core, non-reentrant
+// invariant; the kernel must not expose concurrent access while this pseudo-lock is in use.
 unsafe impl<T> Sync for NullLock<T> where T: ?Sized + Send {}
 
 impl<T> NullLock<T> {
@@ -64,7 +74,9 @@ impl<T> NullLock<T> {
 // OS Interface Code
 //------------------------------------------------------------------------------
 
-impl<T> interface::Mutex for NullLock<T> {
+// SAFETY: `NullLock` is only sound when all accesses are serialized by the kernel's documented
+// single-core, interrupts-disabled execution invariant. `T: Send` permits moving the wrapped data.
+unsafe impl<T> interface::Mutex for NullLock<T> {
     type Data = T;
 
     fn lock<'a, R>(&'a self, f: impl FnOnce(&'a mut Self::Data) -> R) -> R {

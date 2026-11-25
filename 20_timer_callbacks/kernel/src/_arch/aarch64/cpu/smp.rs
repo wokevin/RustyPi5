@@ -174,8 +174,9 @@ impl SpinTableRelease {
     ///
     /// # Safety
     ///
-    /// - `mailboxes` must contain valid, distinct physical addresses of the firmware-provided
-    ///   spin-table mailboxes for this board, indexed by `Aff0`.
+    /// - `mailboxes` must contain valid, distinct kernel-accessible virtual addresses for the
+    ///   firmware-provided spin-table mailboxes, indexed by `Aff0`. Their mappings must remain
+    ///   valid for the lifetime of this instance.
     pub const unsafe fn new(mailboxes: &'static [Option<*mut u64>]) -> Self {
         Self { mailboxes }
     }

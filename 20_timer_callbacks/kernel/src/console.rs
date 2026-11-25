@@ -33,7 +33,7 @@ pub mod interface {
 
     /// Console read functions.
     pub trait Read {
-        /// Read a single character.
+        /// Read a single character; implementations without input return a space.
         fn read_char(&self) -> char {
             ' '
         }
@@ -71,7 +71,9 @@ static CUR_CONSOLE: InitStateLock<&'static (dyn interface::All + Sync)> =
 //--------------------------------------------------------------------------------------------------
 use synchronization::{interface::ReadWriteEx, InitStateLock};
 
-/// Register a new console.
+/// Register a console during initialization and dump the early buffer on first switch.
+///
+/// Uses the initialization-state lock; registration after init panics.
 pub fn register_console(new_console: &'static (dyn interface::All + Sync)) {
     CUR_CONSOLE.write(|con| *con = new_console);
 

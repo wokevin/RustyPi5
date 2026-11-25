@@ -12,18 +12,16 @@
 //!
 //! # Design
 //!
-//! - The trampoline blob (see `TRAMPOLINE_BLOB`, built from `global_asm!` below) is copied to a
-//!   fixed physical address, [`TRAMPOLINE_PHYS_ADDR`], immediately before releasing a core. This
+//! - The trampoline blob (built from `global_asm!` below) is copied to a fixed
+//!   physical address, [`TRAMPOLINE_PHYS_ADDR`], immediately before releasing a core. This
 //!   address is 4 KiB-aligned, as required by the SIPI vector encoding
 //!   (`vector = TRAMPOLINE_PHYS_ADDR / 0x1000`).
 //! - A small scratch struct, [`ApBootInfo`], is written to a fixed physical address,
 //!   [`BOOT_INFO_PHYS_ADDR`], just below the trampoline. The trampoline (in real mode, so it
 //!   cannot take Rust-level arguments) reads this struct directly by its known physical address.
-//! - The AP reuses the boot core's existing page tables (`CR3`) and GDT verbatim. This is valid
-//!   only as long as physical memory stays identity-mapped (true throughout this bring-up phase —
-//!   see `bsp::memory::mmu`'s no-op translation table) and only as long as the boot core's GDT
-//!   remains resident at a fixed physical address for the AP's lifetime (true: `_arch::x86_64`
-//!   never relocates or frees it).
+//! - The AP initially reuses the boot core's page tables (`CR3`) and GDT. Bootstrap
+//!   memory and the GDT must remain mapped and resident while the AP uses them;
+//!   later per-CPU setup may replace them.
 //! - The A20 line is assumed already enabled. This holds for every UEFI/Hyper-V environment this
 //!   BSP targets — UEFI firmware enables A20 before handing control to any OS loader, and it is
 //!   never a real-mode BIOS environment where A20 could still be masked.
@@ -63,8 +61,7 @@ struct ApBootInfo {
 	/// Physical address of the boot core's top-level page table (to be loaded into `CR3`).
 	cr3: u64,
 
-	/// Linear address of a 6-byte pseudo-descriptor (`limit: u16, base: u64`) describing the
-	/// boot core's GDT, suitable for a real-mode `lgdt`.
+	/// Address of the captured GDT pseudo-descriptor in low-memory scratch.
 	gdtr_addr: u64,
 
 	/// Exclusive-end stack address for this AP (its initial `RSP` in long mode).
@@ -79,14 +76,8 @@ struct ApBootInfo {
 	claimed: u32,
 }
 
-/// The trampoline machine code, assembled at build time and embedded as a byte blob.
-///
-/// # Safety
-///
-/// This blob is position-*dependent*: it assumes it will be copied verbatim to
-/// [`TRAMPOLINE_PHYS_ADDR`] and executed from there in real mode (`CS:IP = vector:0000`). It also
-/// hardcodes [`BOOT_INFO_PHYS_ADDR`] as an absolute address, so the two constants must be kept in
-/// sync with the assembly below.
+// The assembled blob is position-dependent: the trampoline and boot-info addresses
+// must match the constants and hardcoded assembly addresses below.
 extern "C" {
     #[link_name = "__ap_trampoline_start"]
     static TRAMPOLINE_START: u8;
@@ -201,8 +192,9 @@ static AP_CLAIMED_SEEN: AtomicU64 = AtomicU64::new(0);
 /// Install the trampoline and its boot-info scratch struct in low memory, then send
 /// INIT-SIPI-SIPI to `target_apic_id` to actually start it running.
 ///
-/// Returns once the SIPI sequence has been sent; does **not** wait for the AP to come online —
-/// callers (see `cpu::smp::bring_up_all_cores()`) already poll `Cpu::is_online()` separately.
+/// Returns after the SIPI sequence and the AP's acknowledgement that it consumed
+/// shared bootstrap scratch. It does not wait for the AP to come online; callers
+/// poll `Cpu::is_online()` separately. A timeout does not prove the AP stopped.
 ///
 /// # Safety
 ///

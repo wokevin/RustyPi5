@@ -5,6 +5,7 @@
 
 use core::arch::asm;
 
+/// CPU-0 TSC clock calibrated against PIT channel 2 for network polling.
 pub struct Clock { origin: u64, cycles_per_ms: u64 }
 
 unsafe fn input(port: u16) -> u8 {
@@ -61,10 +62,12 @@ impl Clock {
         }
     }
 
+    /// Return calibrated milliseconds since calibration or an error if TSC regresses.
     pub fn milliseconds(&self) -> Result<u64, &'static str> {
         counter().checked_sub(self.origin)
             .map(|cycles| cycles / self.cycles_per_ms)
             .ok_or("Network TSC moved backwards")
     }
+    /// Return the calibration TSC as a probe distinguisher, not a random secret.
     pub fn nonce(&self) -> u64 { self.origin }
 }

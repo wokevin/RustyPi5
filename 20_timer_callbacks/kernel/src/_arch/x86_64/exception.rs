@@ -33,10 +33,13 @@ pub fn current_privilege_level() -> (PrivilegeLevel, &'static str) {
     return (PrivilegeLevel::Kernel, "QEMU (ring 0 assumed)");
 }
 
-/// Init exception handling.
+/// Architecture-generic exception initialization hook; currently a no-op on x86.
+///
+/// Bare-metal x86 installs its kernel-owned IDT separately during early BSP
+/// initialization. This hook does not install or validate that table.
 ///
 /// # Safety
 ///
-/// - No-op on host/x86_64, since no real exception vector table is installed.
-/// - No-op (for now) on the Hyper-V bare-metal target as well, pending a real IDT.
+/// The caller must satisfy the surrounding boot sequence's exception-handling
+/// requirements; this hook alone does not establish an exception handler.
 pub unsafe fn handling_init() {}

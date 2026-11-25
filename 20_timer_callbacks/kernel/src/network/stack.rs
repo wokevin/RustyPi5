@@ -12,9 +12,11 @@ const PROBE_LABEL: &[u8] = b"RustyPi5 UDP test";
 const PROBE_LEN: usize = PROBE_LABEL.len() + core::mem::size_of::<u64>();
 pub const MAX_PAYLOAD: usize = 96;
 
+/// Direction of a datagram relative to the local interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction { Ingress, Egress }
 
+/// The sole allowed UDP peer and port pair; all other UDP traffic is denied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UdpRule {
     pub peer: [u8; 4],
@@ -29,8 +31,10 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// Create a policy that denies all UDP traffic.
     pub const fn deny_all() -> Self { Self { udp: None } }
 
+    /// Check an exact IPv4 address and UDP port tuple in the given direction.
     pub fn allows(&self, direction: Direction, source: [u8; 4], destination: [u8; 4],
         source_port: u16, destination_port: u16) -> bool
     {
@@ -46,12 +50,15 @@ impl Policy {
     }
 }
 
+/// Classification of a frame rejected by parsing or policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropReason { Malformed, Unsupported, Policy, Unsolicited }
 
+/// Result of processing a frame; `Transmit` gives the length written to output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event { None, Transmit(usize), Reply, Drop(DropReason) }
 
+/// Allocation-free ARP and UDP echo state for one configured peer and request.
 pub struct Stack {
     mac: [u8; 6],
     gateway: Option<[u8; 6]>,
@@ -64,6 +71,7 @@ pub struct Stack {
 }
 
 impl Stack {
+    /// Create a stack with a nonce-bearing default payload and trusted policy.
     pub fn new(mac: [u8; 6], nonce: u64, policy: Policy) -> Self {
         let mut payload = [0; MAX_PAYLOAD];
         payload[..PROBE_LABEL.len()].copy_from_slice(PROBE_LABEL);
@@ -71,6 +79,7 @@ impl Stack {
         Self { mac, gateway: None, policy, payload, payload_len: PROBE_LEN, pending: false, received: 0, dropped: 0 }
     }
 
+    /// Replace the payload when no exchange is pending; empty or oversized input fails.
     pub fn set_payload(&mut self, payload: &[u8]) -> Result<(), &'static str> {
         if self.pending || payload.is_empty() || payload.len() > MAX_PAYLOAD {
             return Err("Invalid or busy UDP request");
@@ -95,6 +104,9 @@ impl Stack {
     /// Revoke the outstanding reply allowance on timeout or transmission failure.
     pub fn cancel(&mut self) { self.pending = false; }
 
+    /// Validate one received frame and optionally write a response to `out`.
+    ///
+    /// Counts every received frame and each rejected frame with saturating counters.
     pub fn receive(&mut self, frame: &[u8], out: &mut [u8; MAX_FRAME]) -> Event {
         self.received = self.received.saturating_add(1);
         let event = self.parse(frame, out);

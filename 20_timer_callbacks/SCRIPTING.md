@@ -52,9 +52,9 @@ no functions, arrays, user input, `fork`, `exit`, `wait`, or process APIs yet.
 
 ## Script files and PATH
 
-`run <path>` loads at most 4096 bytes from the read-only filesystem and runs
-those exact bytes. A name containing `/` is resolved as an absolute path or
-relative to the current directory. For a bare name, `run` searches PATH from
+`run <path>` loads at most 4096 bytes from the filesystem and runs those exact
+bytes. A name containing `/` is resolved as an absolute path or relative to
+the current directory. For a bare name, `run` searches PATH from
 left to right. There is no implicit current-directory search; use `./name`.
 Inaccessible and missing paths both report `script unavailable`; actual I/O or
 size failures are reported separately. Existing filesystem access checks apply.
@@ -74,10 +74,10 @@ environment or an executable search path; there are no login accounts or
 executable loader. Access checks still apply to every searched directory and
 file, so adding a path does not grant permission.
 
-The guest filesystem cannot create or edit script files yet. An existing image
-is never reformatted or populated automatically: use interactive mode now, or
-run an already-present readable text file. File writes and a safe explicit host
-import mechanism are future work.
+The guest can create and write script files with `mkfile` and `writefile`; see
+[FILESYSTEM.md](FILESYSTEM.md) for the shell's text and size limits. An existing
+image is never reformatted or populated automatically. A safe explicit host
+import mechanism remains future work.
 
 ## Validation
 
@@ -85,12 +85,12 @@ From `20_timer_callbacks`:
 
 ```powershell
 .\run-qemu.ps1 -PrepareOnly
-python -B .\tools\cpu_boot_smoke.py
-python -B .\tools\script_boot_smoke.py
+python -B .\tests\integration\cpu_boot_smoke.py
+python -B .\tests\integration\script_boot_smoke.py
 New-Item -ItemType Directory -Force .\target\script-tests | Out-Null
 Remove-Item .\target\script-tests\script-tests.exe -ErrorAction SilentlyContinue
 Remove-Item .\target\script-tests\script-tests.pdb -ErrorAction SilentlyContinue
-rustc --edition=2021 --test .\tools\script_tests.rs -o .\target\script-tests\script-tests.exe
+rustc --edition=2021 --test .\tests\script_tests.rs -o .\target\script-tests\script-tests.exe
 .\target\script-tests\script-tests.exe
 ```
 

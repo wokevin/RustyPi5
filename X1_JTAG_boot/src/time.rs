@@ -45,7 +45,10 @@ impl TimeManager {
         arch_time::uptime()
     }
 
-    /// Spin for a given duration.
+    /// Busy-wait for the requested duration using the architectural counter.
+    ///
+    /// Durations below the timer's resolution produce no delay; values too large to represent are
+    /// skipped with a warning.
     #[cfg(feature = "bsp_rpi3")]
     pub fn spin_for(&self, duration: Duration) {
         arch_time::spin_for(duration)

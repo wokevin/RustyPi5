@@ -1,10 +1,7 @@
-
-
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
 # Copyright (c) 2021-2023 Andre Richter <andre.o.richter@gmail.com>
-# Python port: Ruby dependency removed.
 
 """ARMv8-A translation table construction, matching translation_table.rs."""
 
@@ -14,13 +11,17 @@ from generic import Granule64KiB, Granule512MiB
 
 
 class BitField:
+    """Mutable 64-bit descriptor accumulator shared by table entries."""
+
     def __init__(self):
         self._value = 0
 
     def to_int(self) -> int:
+        """Return the descriptor's current raw 64-bit value."""
         return self._value
 
     def _set_field(self, offset: int, num_bits: int, bits: int) -> None:
+        """Replace a field after rejecting values that do not fit its width."""
         mask = (1 << num_bits) - 1
         if bits & ~mask:
             raise ValueError(f"Input out of range: 0x{bits:x}")
@@ -30,6 +31,8 @@ class BitField:
 
 
 class Stage1TableDescriptor(BitField):
+    """ARMv8-A level-2 descriptor that points to a level-3 table."""
+
     class Type:
         BLOCK = 0
         TABLE = 1
@@ -39,17 +42,22 @@ class Stage1TableDescriptor(BitField):
         TRUE = 1
 
     def set_next_level_table_addr(self, addr: int) -> None:
+        """Encode a 64-KiB-aligned next-level table address."""
         addr >>= Granule64KiB.SHIFT
         self._set_field(16, 32, addr)
 
     def set_type(self, value: int) -> None:
+        """Set bit 1 to the descriptor's block/table encoding."""
         self._set_field(1, 1, value)
 
     def set_valid(self, value: int) -> None:
+        """Set bit 0 to mark this table descriptor valid or invalid."""
         self._set_field(0, 1, value)
 
 
 class Stage1PageDescriptor(BitField):
+    """ARMv8-A level-3 page descriptor; setter values are architectural bitfields."""
+
     class SH:
         INNER_SHAREABLE = 0b11
 
@@ -66,40 +74,56 @@ class Stage1PageDescriptor(BitField):
         TRUE = 1
 
     def set_uxn(self, value: int) -> None:
+        """Set the unprivileged execute-never bit."""
         self._set_field(54, 1, value)
 
     def set_pxn(self, value: int) -> None:
+        """Set the privileged execute-never bit."""
         self._set_field(53, 1, value)
 
     def set_output_addr(self, addr: int) -> None:
+        """Encode the output page address, discarding the 64-KiB page offset."""
         addr >>= Granule64KiB.SHIFT
         self._set_field(16, 32, addr)
 
     def set_af(self, value: int) -> None:
+        """Set the access-flag bit."""
         self._set_field(10, 1, value)
 
     def set_sh(self, value: int) -> None:
+        """Set the two-bit shareability field."""
         self._set_field(8, 2, value)
 
     def set_ap(self, value: int) -> None:
+        """Set the two-bit access-permission field."""
         self._set_field(6, 2, value)
 
     def set_attr_indx(self, value: int) -> None:
+        """Set the MAIR attribute index."""
         self._set_field(2, 3, value)
 
     def set_type(self, value: int) -> None:
+        """Set bit 1 to the page-descriptor encoding."""
         self._set_field(1, 1, value)
 
     def set_valid(self, value: int) -> None:
+        """Set bit 0 to mark this page descriptor valid or invalid."""
         self._set_field(0, 1, value)
 
 
 class MAIR:
+    """MAIR attribute indices used by this table generator."""
+
     NORMAL = 1
 
 
 class TranslationTable:
-    """Translation table representing the structure defined in translation_table.rs."""
+    """Build x86-hosted tooling's ARMv8-A level-2/level-3 table image.
+
+    The BSP must describe a kernel using 64-KiB granules and a virtual address
+    span aligned to 512 MiB. Mapping is page-granular and accepts only the
+    cacheable DRAM and access-permission values handled by `_set_attributes`.
+    """
 
     def __init__(self, bsp):
         self._bsp = bsp
@@ -119,6 +143,11 @@ class TranslationTable:
         self._populate_lvl2_entries(num_lvl2_tables)
 
     def map_at(self, virt_region, phys_region, attributes) -> None:
+        """Map corresponding virtual/physical page-start lists with attributes.
+
+        Empty regions are ignored; nonempty lists must have equal lengths and
+        remain inside the BSP's physical address space.
+        """
         if not virt_region:
             return
 
@@ -132,6 +161,7 @@ class TranslationTable:
             self._set_lvl3_entry(desc, phys_page, attributes)
 
     def to_binary(self) -> bytes:
+        """Serialize all level-3 descriptors followed by level-2 entries as LE u64s."""
         values = []
         for table in self._lvl3:
             for desc in table:
@@ -142,9 +172,11 @@ class TranslationTable:
         return struct.pack(f"<{len(values)}Q", *values)
 
     def phys_tables_base_addr_binary(self) -> bytes:
+        """Return the physical table base as one little-endian 64-bit value."""
         return struct.pack("<Q", self._lvl2_phys_start_addr)
 
     def phys_tables_base_addr(self) -> int:
+        """Return the physical address of the level-2 table array."""
         return self._lvl2_phys_start_addr
 
     def _do_sanity_checks(self) -> None:

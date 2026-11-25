@@ -155,6 +155,7 @@ pub mod memory;
 pub mod network;
 pub mod print;
 pub mod state;
+mod storage;
 pub mod symbols;
 pub mod time;
 

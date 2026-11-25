@@ -1,15 +1,69 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Bounded, read-only RustyPi5FS v1 reader. No allocator or firmware services are used.
+//! Bounded RustyPi5FS v1 reader and journaled QEMU shell operations.
+//!
+//! Mount validates metadata before use. The backing disk must not be modified
+//! externally while mounted; checksums detect corruption, not tampering.
 
+#[allow(dead_code)]
+#[path = "filesystem/allocator.rs"]
+mod allocator;
+#[cfg(any(test, feature = "bsp_qemu_x86"))]
+#[path = "filesystem/mkdir_test.rs"]
+pub(crate) mod mkdir_test;
+#[cfg(any(test, feature = "bsp_qemu_x86"))]
+#[path = "filesystem/write_file.rs"]
+pub(crate) mod write_file;
+#[cfg(any(test, feature = "bsp_qemu_x86"))]
+#[path = "filesystem/delete.rs"]
+pub(crate) mod delete;
+#[cfg(feature = "bsp_qemu_x86")]
+#[path = "../../tools/write_journal.rs"]
+mod write_journal;
 #[cfg(feature = "bsp_qemu_x86")]
 mod ata;
 #[cfg(feature = "bsp_qemu_x86")]
 pub mod shell;
 
+/// Sector access required by the filesystem; addresses are absolute disk LBAs.
+///
+/// The default write and flush implementations reject writes, and the default
+/// mount hook rejects a pending journal rather than attempting recovery.
 pub trait SectorRead {
+    /// Return the number of 512-byte sectors on the backing disk.
     fn sectors(&self) -> u64;
+    /// Read one complete sector, reporting I/O or bounds errors.
     fn read_sector(&mut self, lba: u64, output: &mut [u8; 512]) -> Result<(), &'static str>;
+    /// Stage a sector in the data region of the filesystem at `[start, end)`.
+    fn write_data_sector(&mut self, _start: u64, _end: u64, _lba: u64, _data: &[u8; 512]) -> Result<(), &'static str> {
+        Err("Filesystem data writes are unavailable")
+    }
+    /// Persist previously staged data before its metadata is committed.
+    fn flush_data(&mut self) -> Result<(), &'static str> {
+        Err("Filesystem data flush is unavailable")
+    }
+
+    /// Check or recover the journal before filesystem metadata is validated.
+    fn prepare_mount(&mut self, start: u64, _end: u64) -> Result<(), &'static str> {
+        let mut marker = [0; 512];
+        let mut header = [0; 512];
+        self.read_sector(start + 1, &mut marker)?;
+        if marker == journal_marker() {
+            self.read_sector(start + 2, &mut header)?;
+            if header != [0; 512] {
+                return Err("Filesystem journal recovery required");
+            }
+        } else if marker != [0; 512] {
+            return Err("Invalid filesystem journal marker");
+        }
+        Ok(())
+    }
+}
+
+fn journal_marker() -> [u8; 512] {
+    let mut marker = [0; 512];
+    marker[..8].copy_from_slice(b"RPI5JNL1");
+    marker
 }
 
 const ROOT_TYPE: [u8; 16] = [
@@ -40,15 +94,22 @@ fn crc_update(mut state: u32, bytes: &[u8]) -> u32 {
     state
 }
 
+/// UID and primary GID used for filesystem authorization.
 #[derive(Clone, Copy)]
 pub struct Identity {
+    /// User ID used for owner permission checks.
     pub uid: u32,
+    /// Primary group ID used when the user is not the owner.
     pub gid: u32,
 }
 
+/// Validated inode metadata; obtaining a node does not authorize access.
 #[derive(Clone, Copy)]
 pub struct Node {
+    kind: u32,
+    /// Whether this inode represents a directory.
     pub directory: bool,
+    /// Parent inode number; the root is its own parent.
     pub parent: u32,
     name: [u8; 64],
     name_length: usize,
@@ -60,11 +121,13 @@ pub struct Node {
 }
 
 impl Node {
+    /// Return the inode name as stored ASCII bytes, without a terminator.
     pub fn name(&self) -> &[u8] {
         &self.name[..self.name_length]
     }
 
     fn accessible(&self, user: Identity) -> bool {
+        if self.kind == 0 { return false; }
         let shift = if self.uid == user.uid {
             6
         } else if self.gid == user.gid {
@@ -77,6 +140,10 @@ impl Node {
     }
 }
 
+/// Validated filesystem geometry and inode high-water mark.
+///
+/// Callers must serialize changes and keep this state in sync with committed
+/// metadata; this type does not lock or own the backing device.
 pub struct Filesystem {
     start: u64,
     blocks: u64,
@@ -84,6 +151,10 @@ pub struct Filesystem {
 }
 
 impl Filesystem {
+    /// Recover as supported by the device, then validate GPT and filesystem metadata.
+    ///
+    /// Returns an error for invalid metadata, unavailable recovery, or I/O
+    /// failure; it does not fabricate an empty filesystem.
     pub fn mount(disk: &mut impl SectorRead) -> Result<Self, &'static str> {
         let mut sector = [0u8; 512];
         disk.read_sector(1, &mut sector)?;
@@ -115,17 +186,30 @@ impl Filesystem {
         let table_crc = u32_at(&sector, 88);
         let mut state = !0;
         let mut partition = None;
+        let mut ranges = [(0u64, 0u64); 128];
+        let mut range_count = 0;
         for index in 0..32 {
             disk.read_sector(table + index, &mut sector)?;
             state = crc_update(state, &sector);
             for entry in sector.chunks_exact(128) {
+                if entry[..16].iter().all(|byte| *byte == 0) {
+                    continue;
+                }
+                let start = u64_at(entry, 32);
+                let end = u64_at(entry, 40);
+                if start < first_usable || start > end || end > last_usable {
+                    return Err("Invalid GPT partition bounds");
+                }
+                if ranges[..range_count].iter().any(|&(first, last)| start <= last && first <= end) {
+                    return Err("Overlapping GPT partitions");
+                }
+                ranges[range_count] = (start, end);
+                range_count += 1;
                 if entry[..16] == ROOT_TYPE {
                     if partition.is_some() {
                         return Err("Multiple RustyPi5 root partitions");
                     }
-                    let start = u64_at(entry, 32);
-                    let end = u64_at(entry, 40);
-                    if start < first_usable || start > end || end > last_usable || start % 8 != 0 {
+                    if start % 8 != 0 {
                         return Err("Invalid root partition bounds");
                     }
                     partition = Some((start, end));
@@ -136,6 +220,10 @@ impl Filesystem {
             return Err("GPT partition checksum mismatch");
         }
         let (start, end) = partition.ok_or("RustyPi5 root partition not found")?;
+        if end - start + 1 < 88 {
+            return Err("Root partition too small");
+        }
+        disk.prepare_mount(start, end + 1)?;
         disk.read_sector(start, &mut sector)?;
         if &sector[..8] != b"RPI5FS01"
             || u32_at(&sector, 8) != 1
@@ -165,8 +253,15 @@ impl Filesystem {
         }
         let mut previous_end = 11;
         for index in 0..fs.count {
-            fs.allocated(disk, 1, index as u64)?;
             let node = fs.node(disk, index)?;
+            if node.kind == 0 {
+                if index == 0 { return Err("Invalid root inode"); }
+                if fs.is_allocated(disk, 1, index as u64)? {
+                    return Err("Deleted inode remains allocated");
+                }
+                continue;
+            }
+            fs.allocated(disk, 1, index as u64)?;
             if index == 0 {
                 if !node.directory || node.parent != 0 || node.name_length != 0 {
                     return Err("Invalid root inode");
@@ -219,14 +314,19 @@ impl Filesystem {
         bitmap: u64,
         bit: u64,
     ) -> Result<(), &'static str> {
-        let mut sector = [0u8; 512];
-        disk.read_sector(self.start + bitmap * 8 + bit / 4096, &mut sector)?;
-        if sector[(bit % 4096 / 8) as usize] & (1 << (bit % 8)) == 0 {
+        if !self.is_allocated(disk, bitmap, bit)? {
             return Err("Referenced inode or block is unallocated");
         }
         Ok(())
     }
 
+    fn is_allocated(&self, disk: &mut impl SectorRead, bitmap: u64, bit: u64) -> Result<bool, &'static str> {
+        let mut sector = [0u8; 512];
+        disk.read_sector(self.start + bitmap * 8 + bit / 4096, &mut sector)?;
+        Ok(sector[(bit % 4096 / 8) as usize] & (1 << (bit % 8)) != 0)
+    }
+
+    /// Read and validate an inode, including deleted tombstones, without authorization.
     pub fn node(&self, disk: &mut impl SectorRead, index: u32) -> Result<Node, &'static str> {
         if index >= self.count {
             return Err("Invalid inode number");
@@ -238,27 +338,85 @@ impl Filesystem {
         let kind = u32_at(record, 0);
         let length = u32_at(record, 20) as usize;
         if !crc_update(!0, &record[..124]) != u32_at(record, 124)
-            || !(kind == 1 || kind == 2)
+            || !(kind == 0 || kind == 1 || kind == 2)
             || length > 63
             || u32_at(record, 12) & !0o7777 != 0
         {
             return Err("Corrupt or unsupported inode");
         }
+        let parent = u32_at(record, 16);
+        let first = u64_at(record, 24);
+        let size = u64_at(record, 32);
+        if kind == 0 {
+            if parent != 0
+                || length != 0
+                || first != 0
+                || size != 0
+                || u32_at(record, 4) != 0
+                || u32_at(record, 8) != 0
+                || u32_at(record, 12) != 0
+                || record[40..124].iter().any(|byte| *byte != 0)
+            {
+                return Err("Invalid deleted inode");
+            }
+        } else if (index == 0 && (kind != 1 || parent != 0 || length != 0))
+            || (index != 0 && parent >= index)
+        {
+            return Err("Invalid inode parent or root");
+        }
+        if kind == 1 || size == 0 {
+            if first != 0 || size != 0 {
+                return Err("Invalid empty inode extent");
+            }
+        } else {
+            let blocks = size.checked_add(4095).ok_or("File size overflow")? / 4096;
+            let end = first.checked_add(blocks).ok_or("File extent overflow")?;
+            if first < 11 || end > self.blocks {
+                return Err("Out-of-range file extent");
+            }
+        }
         let mut name = [0; 64];
         name.copy_from_slice(&record[40..104]);
         Ok(Node {
+            kind,
             directory: kind == 1,
             uid: u32_at(record, 4),
             gid: u32_at(record, 8),
             mode: u32_at(record, 12),
-            parent: u32_at(record, 16),
+            parent,
             name,
             name_length: length,
-            first: u64_at(record, 24),
-            size: u64_at(record, 32),
+            first,
+            size,
         })
     }
 
+    fn authorized_node(
+        &self,
+        disk: &mut impl SectorRead,
+        index: u32,
+        user: Identity,
+    ) -> Result<Node, &'static str> {
+        let node = self.node(disk, index)?;
+        if !node.accessible(user) {
+            return Err(UNAVAILABLE);
+        }
+        let mut current = index;
+        let mut parent = node.parent;
+        while current != 0 {
+            let directory = self.node(disk, parent)?;
+            if !directory.directory || !directory.accessible(user) {
+                return Err(UNAVAILABLE);
+            }
+            current = parent;
+            parent = directory.parent;
+        }
+        Ok(node)
+    }
+
+    /// Resolve an absolute or cwd-relative path using the supplied identity.
+    ///
+    /// Missing and inaccessible entries both return `Path unavailable`.
     pub fn lookup(
         &self,
         disk: &mut impl SectorRead,
@@ -270,6 +428,9 @@ impl Filesystem {
             return Err("Invalid path (maximum 127 ASCII bytes)");
         }
         let mut current = if path.first() == Some(&b'/') { 0 } else { cwd };
+        if !self.authorized_node(disk, current, user)?.directory {
+            return Err(UNAVAILABLE);
+        }
         for component in path
             .split(|byte| *byte == b'/')
             .filter(|part| !part.is_empty())
@@ -302,6 +463,9 @@ impl Filesystem {
         Ok(current)
     }
 
+    /// Emit accessible children of a directory, with `/` for directories.
+    ///
+    /// An I/O error can occur after some entries have already been emitted.
     pub fn list(
         &self,
         disk: &mut impl SectorRead,
@@ -309,8 +473,8 @@ impl Filesystem {
         user: Identity,
         mut emit: impl FnMut(&[u8]),
     ) -> Result<(), &'static str> {
-        let parent = self.node(disk, directory)?;
-        if !parent.directory || !parent.accessible(user) {
+        let parent = self.authorized_node(disk, directory, user)?;
+        if !parent.directory {
             return Err(UNAVAILABLE);
         }
         for index in 1..self.count {
@@ -323,6 +487,9 @@ impl Filesystem {
         Ok(())
     }
 
+    /// Read a whole authorized regular file; reject an undersized buffer.
+    ///
+    /// On I/O failure the buffer may contain a partial prefix and must be discarded.
     pub fn read_file(
         &self,
         disk: &mut impl SectorRead,
@@ -330,24 +497,61 @@ impl Filesystem {
         user: Identity,
         output: &mut [u8],
     ) -> Result<usize, &'static str> {
-        let node = self.node(disk, inode)?;
-        if node.directory || !node.accessible(user) {
+        let node = self.authorized_node(disk, inode, user)?;
+        if node.directory {
             return Err(UNAVAILABLE);
         }
         if node.size > output.len() as u64 {
             return Err("File exceeds buffer capacity");
         }
+        self.read_node_at(disk, &node, 0, output)
+    }
+
+    /// Read at most `output.len()` bytes from an authorized file at `offset`.
+    ///
+    /// EOF returns zero. On I/O failure, discard any partially written output.
+    pub fn read_file_at(
+        &self,
+        disk: &mut impl SectorRead,
+        inode: u32,
+        user: Identity,
+        offset: u64,
+        output: &mut [u8],
+    ) -> Result<usize, &'static str> {
+        let node = self.authorized_node(disk, inode, user)?;
+        if node.directory {
+            return Err(UNAVAILABLE);
+        }
+        self.read_node_at(disk, &node, offset, output)
+    }
+
+    fn read_node_at(
+        &self,
+        disk: &mut impl SectorRead,
+        node: &Node,
+        offset: u64,
+        output: &mut [u8],
+    ) -> Result<usize, &'static str> {
+        if offset >= node.size || output.is_empty() {
+            return Ok(0);
+        }
+        let count = core::cmp::min(node.size - offset, output.len() as u64) as usize;
         let mut sector = [0u8; 512];
         let mut used = 0;
-        while used < node.size as usize {
-            disk.read_sector(self.start + node.first * 8 + (used / 512) as u64, &mut sector)?;
-            let length = core::cmp::min(512, node.size as usize - used);
-            output[used..used + length].copy_from_slice(&sector[..length]);
+        while used < count {
+            let position = offset + used as u64;
+            disk.read_sector(self.start + node.first * 8 + position / 512, &mut sector)?;
+            let within = (position % 512) as usize;
+            let length = core::cmp::min(512 - within, count - used);
+            output[used..used + length].copy_from_slice(&sector[within..within + length]);
             used += length;
         }
         Ok(used)
     }
 
+    /// Stream an authorized file's raw bytes to `emit` in sector-sized chunks.
+    ///
+    /// I/O errors can follow partial output; terminal sanitization is the caller's job.
     pub fn cat(
         &self,
         disk: &mut impl SectorRead,
@@ -355,8 +559,8 @@ impl Filesystem {
         user: Identity,
         mut emit: impl FnMut(&[u8]),
     ) -> Result<(), &'static str> {
-        let node = self.node(disk, inode)?;
-        if node.directory || !node.accessible(user) {
+        let node = self.authorized_node(disk, inode, user)?;
+        if node.directory {
             return Err(UNAVAILABLE);
         }
         let mut sector = [0u8; 512];
@@ -372,6 +576,7 @@ impl Filesystem {
         Ok(())
     }
 
+    /// Emit the authorized current directory as an absolute path and newline.
     pub fn pwd(
         &self,
         disk: &mut impl SectorRead,
@@ -379,6 +584,9 @@ impl Filesystem {
         user: Identity,
         mut emit: impl FnMut(&[u8]),
     ) -> Result<(), &'static str> {
+        if !self.authorized_node(disk, cwd, user)?.directory {
+            return Err(UNAVAILABLE);
+        }
         let mut path = [0u8; 128];
         let mut used = path.len();
         let mut current = cwd;

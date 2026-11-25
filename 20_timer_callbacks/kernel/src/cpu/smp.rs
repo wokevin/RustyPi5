@@ -37,22 +37,21 @@ pub enum SmpReleaseError {
     InvalidCoreId,
 }
 
-/// Identifies a physical core.
+/// Identifies a core using the representation selected by its BSP.
 ///
-/// Wraps the raw, masked `MPIDR_EL1` affinity value (or an architecture-appropriate equivalent),
-/// rather than a flat sequential index. This matters because PSCI's `CPU_ON` call expects the raw
-/// affinity encoding as its `target_cpu` argument, and that encoding is not guaranteed to be a
-/// simple `0..N` range on boards with multiple clusters/sockets.
+/// On AArch64 this is the masked `MPIDR_EL1` affinity required by PSCI and need
+/// not be sequential. The x86 BSP uses a logical index and translates it to an
+/// APIC hardware ID when sending startup or wakeup requests.
 #[derive(Copy, Clone, Eq, PartialEq)]
 pub struct CpuId(u64);
 
 impl CpuId {
-    /// Create an instance from a raw, already-masked affinity value.
+    /// Wrap a BSP-defined core identifier without validating it.
     pub const fn new(raw: u64) -> Self {
         Self(raw)
     }
 
-    /// Return the raw affinity value.
+    /// Return the BSP-defined raw identifier.
     pub const fn raw(self) -> u64 {
         self.0
     }
@@ -137,9 +136,9 @@ pub fn cores() -> &'static [Cpu] {
 /// Bring up every non-boot core known to this board.
 ///
 /// For each core not already marked online, invokes the board's release method, then polls that
-/// core's `online` flag with a bounded timeout. Cores that don't respond in time are left offline
-/// and do not stop the boot process — this is a discovery mechanism, not an assumption of a fixed
-/// core count.
+/// core's `online` flag with a bounded timeout. QEMU x86 panics on release or timeout failure;
+/// other targets log the failure and continue with the core offline. A timed-out core may still
+/// start later, so its reserved stack and entry point must remain valid.
 ///
 /// Returns the number of cores that came online (not including the boot core).
 ///

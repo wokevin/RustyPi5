@@ -84,12 +84,10 @@ Muchas de las cosas vistas aquí también funcionan en **macOS**, pero esto solo
 
 4. En caso de que uses `Visual Studio Code`, recomiendo que instales la extensión [Rust Analyzer extension].
 
-5. (**Solo para macOS**) Instala algunas `Ruby` gems.
-   
-   Ejecuta esto en la carpeta root del repositorio:
-   
+5. Instala Python 3 y las dependencias de las herramientas desde la raíz del repositorio:
+
    ```bash
-   bundle install --path .vendor/bundle --without development
+   python3 -m pip install -r requirements.txt
    ```
 
 [docker group]: https://docs.docker.com/engine/install/linux-postinstall/

@@ -130,7 +130,8 @@ impl GPIOInner {
     ///
     /// # Safety
     ///
-    /// - The user must ensure to provide a correct MMIO start address.
+    /// `mmio_start_addr` must be aligned and point to the GPIO register block for the lifetime of
+    /// the driver; the mapping must permit the register accesses performed by this driver.
     pub const unsafe fn new(mmio_start_addr: usize) -> Self {
         Self {
             registers: Registers::new(mmio_start_addr),
@@ -191,20 +192,25 @@ impl GPIOInner {
 //--------------------------------------------------------------------------------------------------
 
 impl GPIO {
+    /// Driver identifier used by the generic device-driver interface.
     pub const COMPATIBLE: &'static str = "BCM GPIO";
 
     /// Create an instance.
     ///
     /// # Safety
     ///
-    /// - The user must ensure to provide a correct MMIO start address.
+    /// `mmio_start_addr` must be aligned and point to the GPIO register block for the lifetime of
+    /// the driver; the mapping must permit the register accesses performed by this driver.
     pub const unsafe fn new(mmio_start_addr: usize) -> Self {
         Self {
             inner: NullLock::new(GPIOInner::new(mmio_start_addr)),
         }
     }
 
-    /// Concurrency safe version of `GPIOInner.map_pl011_uart()`
+    /// Configure pins 14 and 15 for PL011 TX/RX through the board's pseudo-lock.
+    ///
+    /// The lock only serializes access under the kernel's single-core execution invariant; it is
+    /// not a cross-core or interrupt-safe mutex.
     pub fn map_pl011_uart(&self) {
         self.inner.lock(|inner| inner.map_pl011_uart())
     }

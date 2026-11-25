@@ -19,16 +19,11 @@ jobs:
               uses: actions/setup-node@v1
               with:
                   node-version: "16"
-            - name: Set up Ruby
-              uses: ruby/setup-ruby@v1
             - name: Set up Rust nightly
               run: |
                   rustup component add clippy
-            - name: Set up Bundler
-              run: |
-                  gem install bundler
-                  bundle config set without 'uart'
-                  bundle install --retry 3
+            - name: Install Python dependencies
+              run: python3 -m pip install -r requirements.txt
             - name: Set up Prettier
               run: |
                   npm install prettier
@@ -38,9 +33,8 @@ jobs:
                   sh ./install-misspell.sh -b .vendor
             - name: Run checks
               run: |
-                  BSP=rpi3 bundle exec ruby utils/devtool.rb clippy
-                  BSP=rpi4 bundle exec ruby utils/devtool.rb clippy
-                  bundle exec ruby utils/devtool.rb copyright
-                  bundle exec ruby utils/devtool.rb fmt_check
-                  bundle exec ruby utils/devtool.rb misspell
-                  bundle exec ruby utils/devtool.rb rubocop
+                  BSP=rpi3 python3 utils/devtool.py clippy
+                  BSP=rpi4 python3 utils/devtool.py clippy
+                  python3 utils/devtool.py copyright
+                  python3 utils/devtool.py fmt_check
+                  python3 utils/devtool.py misspell

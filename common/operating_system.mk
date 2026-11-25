@@ -4,6 +4,7 @@ else ifeq ($(shell uname -s),Darwin)
     DU_ARGUMENTS = -k -A
 endif
 
+# Print the apparent file size in KiB using the host-specific `du` options above.
 define disk_usage_KiB
     @printf '%s KiB\n' `du $(DU_ARGUMENTS) $(1) | cut -f1`
 endef

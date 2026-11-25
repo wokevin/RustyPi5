@@ -5,14 +5,12 @@ on:
         branches:
             - master
         paths-ignore:
-            - "utils/**"
             - "doc/**"
             - "docker/**"
     pull_request:
         branches:
             - master
         paths-ignore:
-            - "utils/**"
             - "doc/**"
             - "docker/**"
     schedule:
@@ -25,16 +23,11 @@ jobs:
 
         steps:
             - uses: actions/checkout@v3
-            - name: Set up Ruby
-              uses: ruby/setup-ruby@v1
             - name: Set up Rust nightly
               run: |
                   cargo install cargo-binutils rustfilt
-            - name: Set up Ruby
-              run: |
-                  gem install bundler
-                  bundle config set without 'uart'
-                  bundle install --retry 3
+            - name: Install Python dependencies
+              run: python3 -m pip install -r requirements.txt
             - name: Run
               run: |
-                  BSP=rpi4 bundle exec ruby utils/devtool.rb make
+                  BSP=rpi4 python3 utils/devtool.py make

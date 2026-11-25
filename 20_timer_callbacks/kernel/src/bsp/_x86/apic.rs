@@ -84,9 +84,9 @@ unsafe fn wait_for_icr_idle() -> Result<(), &'static str> {
 /// the SIPI vector encoding: the AP starts executing at physical address `vector * 0x1000` in real
 /// mode with `CS = vector << 8`.
 ///
-/// This follows the widely-used two-SIPI legacy sequence (INIT, 10ms delay, SIPI, 200us delay,
-/// SIPI, 200us delay) recommended by the MP/MultiProcessor and Intel SDM Vol. 3A specifications
-/// for maximum hardware/hypervisor compatibility.
+/// This requests the legacy two-SIPI sequence with nominal 10 ms and 200 us delays.
+/// The current bare-metal x86 `spin_for` implementation is uncalibrated, so these
+/// delays are not guaranteed and hardware timing compatibility is not established.
 ///
 /// # Safety
 ///
@@ -94,8 +94,7 @@ unsafe fn wait_for_icr_idle() -> Result<(), &'static str> {
 ///   core or an invalid ID is undefined behavior on real hardware.
 /// - The 16-bit trampoline must already be installed at the physical address implied by `vector`,
 ///   fully set up to transition the AP through real mode -> protected mode -> long mode and then
-///   jump into `_start_secondary` (see `TODO` in this crate's boot path — the trampoline itself is
-///   not implemented yet).
+///   jump into its secondary entry point.
 /// - The Local APIC MMIO region must be mapped.
 pub unsafe fn start_core(target_apic_id: u8, vector: u8) -> Result<(), &'static str> {
 	let dest = (target_apic_id as u32) << 24;
@@ -136,6 +135,8 @@ pub const SPURIOUS_VECTOR: u8 = 0xFF;
 #[cfg(feature = "bsp_qemu_x86")]
 pub const NETWORK_TIMER_VECTOR: u8 = 0xF1;
 
+/// Start a masked local APIC countdown for calibration on the current CPU.
+/// Caller must own the local timer and serialize calibration with other timer use.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn begin_timer_calibration() {
 	unsafe {
@@ -145,6 +146,7 @@ pub fn begin_timer_calibration() {
 	}
 }
 
+/// Stop the calibration countdown and return the elapsed APIC ticks.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn finish_timer_calibration() -> u32 {
 	unsafe {
@@ -154,6 +156,8 @@ pub fn finish_timer_calibration() -> u32 {
 	}
 }
 
+/// Start periodic local network interrupts with a nonzero calibrated tick count.
+/// Caller must own this CPU's APIC timer.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn start_network_timer(ticks: u32) {
 	assert!(ticks > 0);
@@ -164,6 +168,7 @@ pub fn start_network_timer(ticks: u32) {
 	}
 }
 
+/// Mask and stop the current CPU's network polling timer.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn stop_network_timer() {
 	unsafe {
@@ -192,6 +197,7 @@ pub fn init_local() -> Result<(), &'static str> {
 	Ok(())
 }
 
+/// Initialize CPU 0's APIC and mask the legacy PIC for the kernel worker.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn init_kernel_worker() -> Result<(), &'static str> {
 	if super::cpu::current_core_id().raw() != 0 {
@@ -207,6 +213,7 @@ pub fn init_kernel_worker() -> Result<(), &'static str> {
 	Ok(())
 }
 
+/// Send a fixed wakeup IPI to the target APIC ID with bounded delivery polling.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn notify_kernel(target: u8) -> Result<(), &'static str> {
 	use crate::exception::asynchronous;
@@ -224,6 +231,7 @@ pub fn notify_kernel(target: u8) -> Result<(), &'static str> {
 	result
 }
 
+/// Acknowledge the current local APIC interrupt.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn end_of_interrupt() {
 	unsafe { write_reg(0xB0, 0); }

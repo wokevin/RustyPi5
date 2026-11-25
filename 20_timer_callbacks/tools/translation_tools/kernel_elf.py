@@ -1,9 +1,7 @@
-
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
 # Copyright (c) 2021-2023 Andre Richter <andre.o.richter@gmail.com>
-# Python port: Ruby dependency removed.
 
 """ELF introspection helpers for the kernel binary."""
 
@@ -20,21 +18,27 @@ PF_R = 0x4
 
 
 class KernelELF:
+    """Read load-segment, symbol, and file-offset information from a kernel ELF."""
+
     def __init__(self, kernel_elf_path: str):
+        """Open an ELF file and retain its file handle for the object's lifetime."""
         self._file = open(kernel_elf_path, "rb")
         self._elf = ELFFile(self._file)
         self._symtab = self._elf.get_section_by_name(".symtab")
 
     def machine(self) -> str:
+        """Return the architecture string reported by the ELF header."""
         return self._elf.get_machine_arch()
 
     def symbol_value(self, symbol_name: str) -> int:
+        """Return a named symbol's value, raising `KeyError` if absent."""
         symbols = self._symtab.get_symbol_by_name(symbol_name)
         if not symbols:
             raise KeyError(f"Symbol not found: {symbol_name}")
         return symbols[0]["st_value"]
 
     def _segment_containing_virt_addr(self, virt_addr: int):
+        """Find the PT_LOAD segment covering an address or raise `LookupError`."""
         for segment in self._elf.iter_segments():
             header = segment.header
             if header["p_type"] != "PT_LOAD":
@@ -44,6 +48,7 @@ class KernelELF:
         raise LookupError(f"No segment contains virtual address {hex(virt_addr)}")
 
     def virt_to_phys(self, virt_addr: int) -> int:
+        """Translate an address in a PT_LOAD segment using its VMA/LMA delta."""
         segment = self._segment_containing_virt_addr(virt_addr)
         header = segment.header
         translation_offset = header["p_vaddr"] - header["p_paddr"]
@@ -51,12 +56,14 @@ class KernelELF:
         return virt_addr - translation_offset
 
     def virt_addr_to_file_offset(self, virt_addr: int) -> int:
+        """Map a loaded virtual address to its containing ELF file offset."""
         segment = self._segment_containing_virt_addr(virt_addr)
         header = segment.header
 
         return header["p_offset"] + (virt_addr - header["p_vaddr"])
 
     def _sections_in_segment(self, segment) -> str:
+        """Join allocated ELF section names whose start lies in this segment."""
         header = segment.header
         head = header["p_vaddr"]
         tail = head + header["p_memsz"]
@@ -72,10 +79,12 @@ class KernelELF:
         return " ".join(names)
 
     def _select_load_segments(self):
+        """Return the ELF's PT_LOAD segments in program-header order."""
         return [seg for seg in self._elf.iter_segments() if seg.header["p_type"] == "PT_LOAD"]
 
     @staticmethod
     def _segment_get_acc_perms(segment) -> str:
+        """Translate ELF read/write flags into the generic permission names."""
         flags = segment.header["p_flags"]
         readable = bool(flags & PF_R)
         writable = bool(flags & PF_W)
@@ -87,6 +96,7 @@ class KernelELF:
         return "Invalid"
 
     def generate_mapping_descriptors(self, bsp):
+        """Describe PT_LOAD ranges with page-rounded sizes and ELF-derived permissions."""
         descriptors = []
 
         for segment in self._select_load_segments():

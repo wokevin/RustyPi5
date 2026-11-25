@@ -28,11 +28,13 @@ pub use arch_backtrace::{corrupt_link, corrupt_previous_frame_addr};
 // Public Definitions
 //--------------------------------------------------------------------------------------------------
 
-/// A backtrace item.
-#[allow(missing_docs)]
+/// One frame-walk result, including the address that caused a validation failure.
 pub enum BacktraceItem {
+    /// A frame pointer lies outside the accepted stack region.
     InvalidFramePointer(Address<Virtual>),
+    /// A return address lies outside the accepted kernel code region.
     InvalidLink(Address<Virtual>),
+    /// A validated return address, which may be resolved to a symbol.
     Link(Address<Virtual>),
 }
 

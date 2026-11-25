@@ -24,7 +24,10 @@ use linked_list_allocator::Heap as LinkedListHeap;
 // Public Definitions
 //--------------------------------------------------------------------------------------------------
 
-/// A heap allocator that can be lazyily initialized.
+/// Kernel heap allocator initialized separately from construction.
+///
+/// The global allocator's backing region must be initialized before allocation;
+/// QEMU x86 uses cross-core locking, while other targets use a local IRQ lock.
 pub struct HeapAllocator {
     inner: HeapLock<LinkedListHeap>,
 }

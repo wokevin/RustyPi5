@@ -28,6 +28,10 @@ static mut DMA: Dma = Dma {
     receive: [[0; BUFFER]; COUNT], transmit: [[0; BUFFER]; COUNT],
 };
 
+/// Exclusive owner of the QEMU E1000 and its statically reserved DMA rings.
+///
+/// Dropping the owner disables device activity and bus mastering; DMA buffers
+/// remain reserved and cannot be reused by a later initialization attempt.
 pub struct Device {
     base: usize,
     rx: usize,
@@ -55,7 +59,11 @@ unsafe fn pci_write(offset: u8, value: u32) {
 }
 unsafe fn pci_command(value: u32) { pci_write(4, value & 0xFFFF); }
 
-/// Requires exclusive PCI config access on CPU 0 with IRQs masked.
+/// Probe whether the configured PCI function responds.
+///
+/// # Safety
+///
+/// Call on CPU 0 with IRQs masked and exclusive access to PCI configuration ports.
 pub unsafe fn present() -> bool { pci_read(0) != u32::MAX }
 
 impl Device {
@@ -134,8 +142,10 @@ impl Device {
         }
     }
 
+    /// Read the current link state from the device status register.
     pub fn link_up(&self) -> bool { unsafe { self.read(8) & 2 != 0 } }
 
+    /// Queue a complete Ethernet frame, failing if invalid or the TX ring is busy.
     pub fn send(&mut self, frame: &[u8]) -> Result<(), &'static str> {
         if frame.len() < 14 || frame.len() > MAX_FRAME { return Err("Invalid Ethernet TX length"); }
         unsafe {
@@ -157,6 +167,10 @@ impl Device {
         Ok(())
     }
 
+    /// Poll at most one ring's worth of descriptors and copy one valid frame.
+    ///
+    /// Invalid or chained frames are discarded and counted; `None` means no
+    /// valid frame was available within this bounded poll.
     pub fn receive(&mut self, out: &mut [u8; MAX_FRAME]) -> Option<usize> {
         unsafe {
             let dma = ptr::addr_of_mut!(DMA);

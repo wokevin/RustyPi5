@@ -52,11 +52,15 @@ fn driver_gpio() -> Result<(), &'static str> {
 // Public Code
 //--------------------------------------------------------------------------------------------------
 
-/// Initialize the driver subsystem.
+/// Register this board's UART and GPIO drivers with the generic driver manager.
+///
+/// Call once during early boot, before the manager initializes registered drivers or code accesses
+/// the devices. A repeated call returns an error rather than registering the drivers again.
 ///
 /// # Safety
 ///
-/// See child function calls.
+/// The caller must preserve the early-boot initialization order required by the registered
+/// MMIO-backed drivers.
 pub unsafe fn init() -> Result<(), &'static str> {
     static INIT_DONE: AtomicBool = AtomicBool::new(false);
     if INIT_DONE.load(Ordering::Relaxed) {

@@ -186,7 +186,13 @@ pub unsafe fn init() {
 	init_slot(0);
 }
 
-/// Initialize only this secondary CPU's GDT, TSS and supervisor entry stack, with IRQs disabled.
+/// Initialize this secondary CPU's GDT, TSS and supervisor entry stack.
+///
+/// # Safety
+///
+/// Call once on the intended secondary CPU with interrupts disabled, after its
+/// logical ID and reserved stack are established. Its GDT, TSS and entry stack
+/// must remain mapped and exclusive to that CPU while in use.
 pub unsafe fn init_secondary() {
 	let slot = super::cpu::current_core_id().raw() as usize;
 	assert!(slot != 0 && slot < super::cpu::MAX_CORES);

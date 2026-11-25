@@ -59,15 +59,15 @@ unsafe fn checksum_ok(ptr: *const u8, len: usize) -> bool {
 
 /// Validate firmware tables, then pass each Local APIC ID and enabled state to `f`.
 ///
-/// Returns `Err` if the RSDP was never set, is malformed, or no MADT could be found. Firmware
-/// tables are trusted physical-memory structures read via direct pointer access, since paging is
-/// still identity-mapped during this bring-up phase (see `bsp::memory::mmu`'s no-op translation
-/// table).
+/// Returns `Err` if the RSDP or tables are malformed, inaccessible by the
+/// supported address range, or no MADT can be found. The callback may have
+/// received earlier entries before a later parse or callback error.
 ///
 /// # Safety
 ///
-/// - Physical memory must currently be identity-mapped (true during this bring-up phase; will
-///   need reconciling once real paging replaces the no-op translation table).
+/// Firmware-supplied table addresses must refer to valid, readable,
+/// identity-mapped physical memory for the duration of the call. Bounds and
+/// checksums do not establish that arbitrary physical addresses are safe.
 pub unsafe fn for_each_enabled_apic(
 	f: impl FnMut(u8, bool) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {

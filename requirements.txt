@@ -1,0 +1,3 @@
+# Host tools: ELF translation tables and serial chainboot/terminal.
+-r 20_timer_callbacks/tools/translation_tools/requirements.txt
+pyserial>=3.4,<4.0
