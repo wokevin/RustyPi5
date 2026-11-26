@@ -12,6 +12,9 @@ use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::{bsp, console::interface::Write};
+pub(super) use crate::user::{SYS_READ, SYS_SCRIPT_LOAD, SYS_NET_STATUS, SYS_NET_SEND, SYS_NET_RESULT};
+use crate::user::{SYS_WRITE, SYS_LS, SYS_PWD, SYS_CD, SYS_CAT, SYS_MKDIR, SYS_MKFILE,
+    SYS_WRITEFILE, SYS_APPEND, SYS_RM, SYS_RMDIR};
 
 #[cfg(feature = "bsp_qemu_x86")]
 static PREPARED: AtomicBool = AtomicBool::new(false);
@@ -28,26 +31,6 @@ const WRITABLE: u64 = 1 << 1;
 const USER: u64 = 1 << 2;
 const HUGE: u64 = 1 << 7;
 const NO_EXECUTE: u64 = 1 << 63;
-const SYS_WRITE: u64 = 1;
-pub(super) const SYS_READ: u64 = 2;
-const SYS_LS: u64 = 3;
-const SYS_PWD: u64 = 4;
-const SYS_CD: u64 = 5;
-const SYS_CAT: u64 = 6;
-#[cfg(feature = "bsp_qemu_x86")]
-pub(super) const SYS_SCRIPT_LOAD: u64 = 7;
-#[cfg(feature = "bsp_qemu_x86")]
-pub(super) const SYS_NET_STATUS: u64 = 8;
-#[cfg(feature = "bsp_qemu_x86")]
-pub(super) const SYS_NET_SEND: u64 = 9;
-#[cfg(feature = "bsp_qemu_x86")]
-pub(super) const SYS_NET_RESULT: u64 = 10;
-const SYS_MKDIR: u64 = 11;
-const SYS_MKFILE: u64 = 12;
-const SYS_WRITEFILE: u64 = 13;
-const SYS_APPEND: u64 = 14;
-const SYS_RM: u64 = 15;
-const SYS_RMDIR: u64 = 16;
 
 #[repr(align(4096))]
 #[derive(Clone, Copy)]
@@ -83,6 +66,9 @@ static HELP: [u8; b"Commands:\r\n  help       List commands\r\n  id         Show
 #[cfg(feature = "bsp_qemu_x86")]
 #[link_section = ".user_data"]
 static SCRIPT_HELP: [u8; b"script | run <file> | path [directories]\r\n".len()] = *b"script | run <file> | path [directories]\r\n";
+#[cfg(feature = "bsp_qemu_x86")]
+#[link_section = ".user_data"]
+static AGENT_HELP: [u8; b"agent      Collect and review an agent request (prototype)\r\ndate       Show the QEMU UTC clock\r\n".len()] = *b"agent      Collect and review an agent request (prototype)\r\ndate       Show the QEMU UTC clock\r\n";
 #[link_section = ".user_data"]
 static ID: [u8; 43] = *b"uid=1000(User A) euid=1000(User A) ring=3\r\n";
 #[link_section = ".user_data"]
@@ -358,11 +344,26 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
         #[cfg(feature = "bsp_qemu_x86")]
         SYS_SCRIPT_LOAD => user_load_script(first, second),
         #[cfg(feature = "bsp_qemu_x86")]
-        SYS_NET_STATUS => crate::network::user::available() as usize,
+        SYS_NET_STATUS => crate::network::mailbox::available() as usize,
         #[cfg(feature = "bsp_qemu_x86")]
         SYS_NET_SEND => user_network_send(first, second),
         #[cfg(feature = "bsp_qemu_x86")]
-        SYS_NET_RESULT => crate::network::user::result(),
+        SYS_NET_RESULT => crate::network::mailbox::result(),
+        #[cfg(feature = "bsp_qemu_x86")]
+        crate::user::SYS_AGENT_LOG => crate::filesystem::shell::log_agent_event(first),
+        #[cfg(feature = "bsp_qemu_x86")]
+        crate::user::SYS_DATE => match crate::bsp::rtc::now().and_then(|time| time.format_utc()) {
+            Ok(text) => {
+                for byte in text { bsp::console::UART.write_char(byte as char); }
+                bsp::console::UART.write_char('\r');
+                bsp::console::UART.write_char('\n');
+                0
+            }
+            Err(error) => {
+                crate::warn!("Calendar unavailable: {}", error);
+                usize::MAX
+            }
+        },
         #[cfg(feature = "bsp_qemu_x86")]
         SYS_WRITEFILE | SYS_APPEND => {
             if second > 6272 || !user_range_readable(first, second) {
@@ -394,11 +395,11 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
 fn user_network_send(address: usize, length: usize) -> usize {
     if length == 0 || length > 127 || !user_range_readable(address, length) {
         crate::warn!("Rejected invalid network syscall buffer");
-        return crate::network::user::INVALID;
+        return crate::network::mailbox::INVALID;
     }
     let mut command = [0u8; 127];
     unsafe { core::ptr::copy_nonoverlapping(address as *const u8, command.as_mut_ptr(), length); }
-    crate::network::user::submit(&command[..length])
+    crate::network::mailbox::submit(&command[..length])
 }
 
 #[cfg(feature = "bsp_qemu_x86")]
@@ -564,6 +565,16 @@ extern "C" fn user_shell_entry() -> ! {
                 while start < len && line.add(start).read() == b' ' { start += 1; }
                 let mut end = len;
                 while end > start && line.add(end - 1).read() == b' ' { end -= 1; }
+                if word == 4 && len == 4 && line.read() == b'd' && line.add(1).read() == b'a'
+                    && line.add(2).read() == b't' && line.add(3).read() == b'e' {
+                    user_syscall(crate::user::SYS_DATE, 0, 0);
+                    continue;
+                }
+                if word == 5 && line.read() == b'a' && line.add(1).read() == b'g'
+                    && line.add(2).read() == b'e' && line.add(3).read() == b'n' && line.add(4).read() == b't' {
+                    super::agent_shell_commands::command(line.add(start), end - start);
+                    continue;
+                }
                 if word == 3 && line.read() == b'u' && line.add(1).read() == b'd' && line.add(2).read() == b'p' {
                     super::network_shell::udp(line.add(start), end - start);
                     continue;
@@ -626,6 +637,7 @@ extern "C" fn user_shell_entry() -> ! {
                     #[cfg(feature = "bsp_qemu_x86")]
                     {
                         user_print(core::ptr::addr_of!(SCRIPT_HELP) as *const u8, SCRIPT_HELP.len());
+                        user_print(core::ptr::addr_of!(AGENT_HELP) as *const u8, AGENT_HELP.len());
                         super::network_shell::help();
                     }
                 }

@@ -28,6 +28,70 @@ An error stops the script and reports its line and category; previous output is
 not rolled back. Script input itself must be at most 4096 bytes, with at most
 126 characters per interactive line. Input that exceeds a limit is discarded.
 
+## Agent request prototype
+
+The QEMU x86 standard shell supports `agent add <text>` to append a request
+line, `agent review` to display the request, and `agent clear` to discard it.
+`agent ask <text>` explicitly reports inference unavailable and does not save
+the question; it cannot yet answer. There is no separate agent shell. Ordinary shell commands remain available
+between agent commands. Input is printable ASCII, limited to 2048 bytes total,
+including two newline bytes per line; the standard shell input limit also
+applies. A rejected line leaves the request unchanged. Requests are session-only;
+clearing or leaving is not a guarantee of secure memory erasure.
+
+This is a request collector, **not an AI conversation or a proposal generator**.
+No model, compiler, request persistence, approval, or installation is implemented,
+and no code is generated or executed. It does not enforce kernel or boot protection.
+The request state is separate from the terminal adapter, but a model/workflow
+backend, a CLI discussion, and eventually a GUI are future work. The end goal is
+on-device Pi 5 operation; this prototype currently
+runs only in the QEMU x86 demo, not on Raspberry Pi hardware.
+
+### Activity log
+
+The QEMU prototype records request-add, capacity rejection, review, clear, and
+unavailable-question outcomes in daily UTC files named
+`/home/usera/agent-YYYY-MM-DD.log`. Use `date` to see the UTC clock and, for
+example, `cat /home/usera/agent-2024-02-29.log` to read a day's log. A file is
+created at its first event and persists on the demo disk. Entries include the
+UTC time, but not request or question text. Invalid syntax and console input
+rejected before the agent command are not recorded. If logging fails, the action
+result is still shown and the shell warns that the event was not confirmed
+recorded. A failed commit may be recovered on reboot; the warning is not proof
+of loss.
+
+The date comes from QEMU's PC RTC, configured as UTC by the launcher. It is
+host-provided, not authenticated or synchronized by RustyPi5, so a wrong host
+clock, a VM configured with local time, or a clock adjustment can produce wrong
+or nonmonotonic dates. An invalid or unstable RTC produces an error rather than
+an invented date. This is not yet a Raspberry Pi clock driver. Each file is
+limited to 6 KiB and reports when full; every append consumes unreclaimed
+copy-on-write blocks. A new date uses a new file, but there is no size rotation
+or retention policy. The demo user can edit or delete files and submit event
+codes; this is not tamper-proof, authenticated, complete, or a security audit.
+Future model, build, approval, and installation actions do not exist yet and
+must be integrated with a protected logging boundary when implemented.
+
+The independent `model-format` library can inspect bounded GGUF v3 metadata
+and tensor descriptors without allocation. Its host example can inspect a model
+file (or a prefix containing the metadata and tensor directory), but neither
+the shell nor Pi filesystem loads models through it yet. Descriptor inspection
+checks names, dimensions, and alignment, not tensor types, byte sizes, overlap,
+weights, model completeness, or compatibility. It cannot run inference, and a
+successful inspection is not model validation. To test it from
+`20_timer_callbacks`:
+
+```powershell
+cargo test --offline -p model-format
+cargo run --offline -p model-format --example inspect-model -- <path-to-gguf>
+```
+
+The reader limits header and directory data to 64 MiB, one million metadata
+values and tensor descriptors, four nested arrays, 255-byte keys, 256-byte selected
+name and architecture fields, and 64-byte tensor names. It assumes little-endian
+GGUF v3. Model import, integrity verification, complete architecture and tensor
+validation, a tokenizer and inference runtime are still needed.
+
 ## Language
 
 - Variables: `let name = expression;` and `name = expression;`.
@@ -81,7 +145,17 @@ import mechanism remains future work.
 
 ## Validation
 
-From `20_timer_callbacks`:
+From `20_timer_callbacks`, a separate disposable QEMU image can exercise the
+agent request collector:
+
+```powershell
+.\run-qemu.ps1 -TestName agent-check -PrepareOnly
+rustc --edition=2021 --test .\tests\agent_request_tests.rs -o .\target\agent-request-tests.exe
+.\target\agent-request-tests.exe
+python -B .\tests\integration\agent_qemu_tests.py --qemu 'C:\Program Files\qemu\qemu-system-x86_64.exe' --image .\target\qemu-test-agent-check\rustypi5-test.img
+```
+
+The guest test boots a temporary copy of that image. For the existing scripting tests:
 
 ```powershell
 .\run-qemu.ps1 -PrepareOnly

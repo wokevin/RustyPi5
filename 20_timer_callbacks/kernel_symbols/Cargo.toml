@@ -2,6 +2,11 @@
 name = "kernel_symbols"
 version = "0.1.0"
 edition = "2021"
+build = "kernel_symbols_build.rs"
+
+[[bin]]
+name = "kernel_symbols"
+path = "src/kernel_symbols_main.rs"
 
 [features]
 default = []

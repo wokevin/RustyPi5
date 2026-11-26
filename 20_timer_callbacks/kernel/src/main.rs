@@ -133,7 +133,7 @@ unsafe fn kernel_init() -> ! {
         // Secondary cores must be released into the assembly `_start_secondary` entry point, NOT
         // directly into `kernel_init_secondary`. At release time the core starts with the MMU
         // disabled and is still executing at whatever EL the firmware/PSCI left it in; only
-        // `_start_secondary` (in `boot.s`) performs the EL2 check, sets up a temporary physical
+        // `_start_secondary` (in `kernel_aarch64_boot.s`) performs the EL2 check, sets up a temporary physical
         // stack, enables the MMU via `_start_rust_secondary`, and *then* jumps into
         // `kernel_init_secondary` from virtual, post-MMU Rust code.
         extern "C" {

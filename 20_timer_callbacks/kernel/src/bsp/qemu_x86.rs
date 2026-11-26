@@ -5,7 +5,7 @@
 //! QEMU PC x86-64 BSP, booted through UEFI.
 
 pub use super::_x86::{
-    acpi, apic, console, cpu, exception, gdt, idt, memory, trampoline, user, video,
+    acpi, apic, console, cpu, exception, gdt, idt, memory, rtc, trampoline, user, video,
 };
 
 pub fn board_name() -> &'static str {

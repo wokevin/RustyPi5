@@ -5,13 +5,14 @@
 //! Processor code.
 
 #[cfg(target_arch = "aarch64")]
-#[path = "_arch/aarch64/cpu.rs"]
+#[path = "_arch/aarch64/kernel_aarch64_cpu.rs"]
 mod arch_cpu;
 
 #[cfg(target_arch = "x86_64")]
-#[path = "_arch/x86_64/cpu.rs"]
+#[path = "_arch/x86_64/kernel_x86_64_cpu.rs"]
 mod arch_cpu;
 
+#[path = "cpu/kernel_boot.rs"]
 mod boot;
 
 pub mod smp;

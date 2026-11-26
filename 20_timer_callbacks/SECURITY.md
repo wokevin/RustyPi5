@@ -48,6 +48,9 @@ initial model does not claim to defend against them.
   CRCs detect accidental corruption, not malicious modification.
 - The shell interpreter runs in the existing user address space, not in a
   separate process or sandbox; see [SCRIPTING.md](SCRIPTING.md).
+- The QEMU shell's agent prototype only collects and displays a temporary
+  request. It has no model, compiler, approval, installer, or protected assistant
+  workspace; it does not generate or execute code.
 - There is no general scheduler or executable loader in this demo. Independent
   assistant, build, filesystem, security, and updater services are future work.
 - Current boot-file replacement by the host launcher is not transactional. An
@@ -61,6 +64,10 @@ initial model does not claim to defend against them.
 1. Keep kernel and boot modification human-controlled. Restrict assistant
    writes to explicit non-kernel workspaces and verify those restrictions at
    the OS boundary, including through build tools and filesystem aliases.
+   Future accounts and authenticated credentials must have one kernel-owned
+   authority shared by architectures and services; subsystems consume trusted
+   session identities rather than maintaining independent account stores. This
+   authority and multi-user authentication are not implemented yet.
 2. Separate proposals, publication, acceptance, and installation. Require
    explicit approval for each applicable action; tests or a merged change do
    not authorize installation or privileged execution. Record toolchain and

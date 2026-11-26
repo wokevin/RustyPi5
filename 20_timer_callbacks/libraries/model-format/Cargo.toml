@@ -1,0 +1,9 @@
+[package]
+name = "model-format"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/model_format.rs"
+
+[dependencies]

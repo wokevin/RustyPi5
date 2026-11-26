@@ -4,9 +4,13 @@
 
 //! Host BSP (x86_64 stub, for algorithm testing only — not a real board).
 
+#[path = "host/host_bsp_console.rs"]
 pub mod console;
+#[path = "host/host_bsp_cpu.rs"]
 pub mod cpu;
+#[path = "host/host_bsp_exception.rs"]
 pub mod exception;
+#[path = "host/host_bsp_memory.rs"]
 pub mod memory;
 
 //--------------------------------------------------------------------------------------------------

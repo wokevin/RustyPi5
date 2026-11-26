@@ -50,10 +50,12 @@ def identify_test(args, root):
         raise TestFailure("QEMU arguments must include -kernel IMAGE") from None
     if not binary or binary.startswith("-"):
         raise TestFailure("QEMU arguments must include -kernel IMAGE")
-    tests = root / ("kernel/tests" if (root / "kernel" / "Cargo.toml").is_file() else "tests")
+    kernel_project = (root / "kernel" / "Cargo.toml").is_file()
+    tests = root / ("kernel/tests" if kernel_project else "tests")
     name = Path(binary.replace("\\", "/")).name
     if name in ("kernel8.img", "kernel_2712.img"):
-        fixture = load_fixture(tests / "boot_test_string.py")
+        fixture_name = "kernel_boot_test_string.py" if kernel_project else "jtag_boot_test_string.py"
+        fixture = load_fixture(tests / fixture_name)
         return "Boot test", [(f"Checking for the string: '{fixture.EXPECTED_PRINT}'", None, fixture.EXPECTED_PRINT)]
     name = name.split("-", 1)[0]
     if name.endswith(".img"):

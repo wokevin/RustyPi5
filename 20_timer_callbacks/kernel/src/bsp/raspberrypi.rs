@@ -4,9 +4,13 @@
 
 //! Top-level BSP file for the Raspberry Pi 3 and 4.
 
+#[path = "raspberrypi/kernel_raspberrypi_cpu.rs"]
 pub mod cpu;
+#[path = "raspberrypi/kernel_raspberrypi_driver.rs"]
 pub mod driver;
+#[path = "raspberrypi/raspberrypi_exception.rs"]
 pub mod exception;
+#[path = "raspberrypi/kernel_raspberrypi_memory.rs"]
 pub mod memory;
 
 //--------------------------------------------------------------------------------------------------

@@ -15,7 +15,7 @@ PROMPT = b"User A [ring 3]$ "
 ROOT_OFFSET = 133120 * 512
 
 
-def boot(qemu, image, variables):
+def boot(qemu, image, variables, rtc=None):
     """Boot an image and yield a command helper until the guest process exits."""
     firmware = qemu.parent / "share"
     def escape(path):
@@ -26,6 +26,8 @@ def boot(qemu, image, variables):
             "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={escape(firmware / 'edk2-x86_64-code.fd')}",
             "-drive", f"if=pflash,format=raw,unit=1,file={escape(variables)}",
             "-drive", f"if=ide,index=0,format=raw,file={escape(image)}"]
+    if rtc is not None:
+        args.extend(["-rtc", f"base={rtc},clock=vm"])
     process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     output = bytearray()
     def collect():

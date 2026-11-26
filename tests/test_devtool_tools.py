@@ -63,6 +63,11 @@ class DevtoolTests(unittest.TestCase):
         self.assertTrue(devtool.TutorialCrate("20_timer_callbacks").tutorial())
         self.assertFalse(devtool.TutorialCrate("X1_JTAG_boot").tutorial())
 
+    def test_makefile_selection_for_jtag_and_kernel(self):
+        self.assertEqual(devtool.TutorialCrate("X1_JTAG_boot")._make_command(),
+                         ["make", "-f", "JtagMakefile"])
+        self.assertEqual(devtool.TutorialCrate("20_timer_callbacks")._make_command(), ["make"])
+
     def test_devtool_keeps_its_tracked_symlink_blob_and_mode(self):
         launcher = ROOT / "devtool"
         target = os.readlink(launcher) if launcher.is_symlink() else launcher.read_text(encoding="utf-8")

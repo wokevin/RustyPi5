@@ -5,11 +5,11 @@
 //! Symmetric multiprocessing.
 
 #[cfg(target_arch = "aarch64")]
-#[path = "../_arch/aarch64/cpu/smp.rs"]
+#[path = "../_arch/aarch64/cpu/aarch64_smp.rs"]
 mod arch_smp;
 
 #[cfg(target_arch = "x86_64")]
-#[path = "../_arch/x86_64/cpu/smp.rs"]
+#[path = "../_arch/x86_64/cpu/x86_64_smp.rs"]
 mod arch_smp;
 
 use crate::bsp;

@@ -8,6 +8,7 @@
 mod arm;
 #[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4", feature = "bsp_rpi5"))]
 mod bcm;
+#[path = "device_driver/kernel_driver_common.rs"]
 mod common;
 #[cfg(feature = "bsp_rpi3")]
 mod dwc2;

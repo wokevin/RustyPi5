@@ -9,6 +9,7 @@
 #![no_std]
 
 /// Console tests should time out on the I/O harness in case of panic.
+#[path = "panic_wait_forever/panic_wait_forever_support.rs"]
 mod panic_wait_forever;
 
 use libkernel::{bsp, cpu, exception, memory};

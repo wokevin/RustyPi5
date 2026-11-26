@@ -3,7 +3,7 @@
 #
 # Copyright (c) 2021-2023 Andre Richter <andre.o.richter@gmail.com>
 
-"""ARMv8-A translation table construction, matching translation_table.rs."""
+"""ARMv8-A translation table construction, matching aarch64_translation_table.rs."""
 
 import struct
 

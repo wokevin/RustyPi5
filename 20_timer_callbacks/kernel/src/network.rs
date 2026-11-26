@@ -14,8 +14,10 @@ pub mod e1000;
 #[path = "network/clock.rs"]
 mod clock;
 #[cfg(feature = "bsp_qemu_x86")]
-#[path = "network/user.rs"]
-pub mod user;
+#[path = "network/mailbox.rs"]
+pub mod mailbox;
+#[cfg(feature = "bsp_qemu_x86")]
+use mailbox as user;
 
 use stack::{Event, Policy, Stack, MAX_FRAME};
 

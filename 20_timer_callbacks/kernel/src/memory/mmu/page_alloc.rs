@@ -16,7 +16,9 @@ use core::num::NonZeroUsize;
 // Public Definitions
 //--------------------------------------------------------------------------------------------------
 
-/// A page allocator that can be lazyily initialized.
+/// A lazily initialized bump allocator for a page-aligned address range.
+///
+/// Allocated pages cannot be returned to this allocator.
 pub struct PageAllocator<ATYPE: AddressType> {
     pool: Option<MemoryRegion<ATYPE>>,
 }
@@ -43,7 +45,7 @@ impl<ATYPE: AddressType> PageAllocator<ATYPE> {
         Self { pool: None }
     }
 
-    /// Initialize the allocator.
+    /// Initialize the allocator; subsequent calls log a warning and keep the original pool.
     pub fn init(&mut self, pool: MemoryRegion<ATYPE>) {
         if self.pool.is_some() {
             warn!("Already initialized");

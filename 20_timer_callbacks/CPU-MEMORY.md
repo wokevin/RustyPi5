@@ -124,9 +124,12 @@ been runtime-tested here.
 Only QEMU's reserved CPU enables hardware interrupts for the worker. The shell
 CPU still enters ring 3 with IF clear, and its synchronous input syscall polls
 PS/2 and serial input. The generic x86 IRQ manager and timer interrupt support
-remain stubs. Other BSP IRQ-mask behavior is unchanged. Device interrupt routing,
-DMA ownership, USB enumeration and an async executor must be implemented and
-validated separately; this milestone does not make those paths operational.
+remain stubs. AArch64 reports the actual IRQ mask bit; its mask and nested
+restore behavior was checked on QEMU Pi 3, not physical hardware. Non-QEMU x86
+uses a simulated mask and does not provide hardware interrupt exclusion. Device
+interrupt routing, DMA ownership, USB enumeration and an async executor must be
+implemented and validated separately; this milestone does not make those paths
+operational.
 
 ## Validation
 

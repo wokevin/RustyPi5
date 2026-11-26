@@ -15,6 +15,7 @@
 ///
 /// It also means that this integration test can not use any other code that calls panic!() directly
 /// or indirectly.
+#[path = "panic_exit_success/panic_exit_success_support.rs"]
 mod panic_exit_success;
 
 use libkernel::{bsp, cpu, exception, info, memory, println};

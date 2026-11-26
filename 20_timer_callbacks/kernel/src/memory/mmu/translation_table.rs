@@ -5,7 +5,7 @@
 //! Translation table.
 
 #[cfg(target_arch = "aarch64")]
-#[path = "../../_arch/aarch64/memory/mmu/translation_table.rs"]
+#[path = "../../_arch/aarch64/memory/mmu/aarch64_translation_table.rs"]
 mod arch_translation_table;
 
 use super::{AttributeFields, MemoryRegion};
@@ -29,23 +29,21 @@ pub mod interface {
 
     /// Translation table operations.
     pub trait TranslationTable {
-        /// Anything that needs to run before any of the other provided functions can be used.
-        ///
-        /// # Safety
-        ///
-        /// - Implementor must ensure that this function can run only once or is harmless if invoked
-        ///   multiple times.
+        /// Prepare the table for use; implementations must make repeated calls harmless.
         fn init(&mut self) -> Result<(), &'static str>;
 
         /// Map the given virtual memory region to the given physical memory region.
         ///
+        /// On AArch64, mapping proceeds page by page and an error can leave earlier
+        /// pages mapped; it does not roll back a partially completed mapping.
+        ///
         /// # Safety
         ///
-        /// - Using wrong attributes can cause multiple issues of different nature in the system.
-        /// - It is not required that the architectural implementation prevents aliasing. That is,
-        ///   mapping to the same physical memory using multiple virtual addresses, which would
-        ///   break Rust's ownership assumptions. This should be protected against in the kernel's
-        ///   generic MMU code.
+        /// - The caller must select attributes appropriate for the physical memory and
+        ///   ensure the mapping and its use preserve Rust's ownership requirements.
+        /// - Implementations need not prevent aliases. The caller must account for
+        ///   any existing mappings of the same physical memory and coordinate any
+        ///   required translation-cache synchronization.
         unsafe fn map_at(
             &mut self,
             virt_region: &MemoryRegion<Virtual>,

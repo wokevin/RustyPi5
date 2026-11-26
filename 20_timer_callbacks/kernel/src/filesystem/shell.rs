@@ -9,16 +9,8 @@ use crate::{
     synchronization::{interface::Mutex, SpinLock},
 };
 
-pub const SYS_LS: u64 = 3;
-pub const SYS_PWD: u64 = 4;
-pub const SYS_CD: u64 = 5;
-pub const SYS_CAT: u64 = 6;
-pub const SYS_MKDIR: u64 = 11;
-pub const SYS_MKFILE: u64 = 12;
-pub const SYS_WRITEFILE: u64 = 13;
-pub const SYS_APPEND: u64 = 14;
-pub const SYS_RM: u64 = 15;
-pub const SYS_RMDIR: u64 = 16;
+pub use crate::user::{SYS_LS, SYS_PWD, SYS_CD, SYS_CAT, SYS_MKDIR, SYS_MKFILE,
+    SYS_WRITEFILE, SYS_APPEND, SYS_RM, SYS_RMDIR};
 const USER: Identity = Identity {
     uid: 1000,
     gid: 1000,
@@ -67,6 +59,71 @@ pub fn read_file(path: &[u8], output: &mut [u8]) -> Result<usize, &'static str> 
         let inode = fs.lookup(disk, *cwd, path, USER)?;
         fs.read_file(disk, inode, USER, output)
     })
+}
+
+/// Append a typed agent event to a UTC-dated demo activity file.
+///
+/// This is not a protected audit log: user code can submit events and modify the
+/// file. A failure is displayed and returned; a failed commit requires recovery.
+pub fn log_agent_event(event: usize) -> usize {
+    let entry: &[u8] = match event {
+        crate::user::AGENT_ADDED => b"request added\n",
+        crate::user::AGENT_ADD_REJECTED => b"request rejected: capacity exceeded\n",
+        crate::user::AGENT_REVIEWED => b"request reviewed\n",
+        crate::user::AGENT_CLEARED => b"request cleared\n",
+        crate::user::AGENT_ASK_UNAVAILABLE => b"question not answered: inference unavailable\n",
+        _ => {
+            emit(b"agent log: invalid event\n");
+            return usize::MAX;
+        }
+    };
+    let result = (|| {
+        let timestamp = bsp::rtc::now()?.format_utc()?;
+        let mut path = *b"/home/usera/agent-0000-00-00.log";
+        path[18..28].copy_from_slice(&timestamp[..10]);
+        SESSION.lock(|session| {
+        let session = session.as_mut().ok_or("Filesystem not mounted")?;
+        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
+        let Session { disk, fs, cwd, valid } = session;
+        let path = &path[..];
+        disk.check_writable(fs.start)?;
+        let inode = match fs.lookup(disk, *cwd, path, USER) {
+            Ok(inode) => inode,
+            Err(super::UNAVAILABLE) => {
+                let changes = super::mkdir_test::prepare_file(fs, disk, *cwd, path, USER)?;
+                if let Err(error) = disk.commit(fs.start, fs.start + fs.blocks * 8, &changes) {
+                    *valid = false;
+                    return Err(error);
+                }
+                fs.count += 1;
+                fs.lookup(disk, *cwd, path, USER)?
+            }
+            Err(error) => return Err(error),
+        };
+        let mut contents = [0; super::write_file::MAX_FILE_SIZE];
+        let size = fs.read_file(disk, inode, USER, &mut contents)?;
+        let end = size.checked_add(timestamp.len() + 1 + entry.len()).ok_or("Activity log size overflow")?;
+        if end > contents.len() { return Err("Activity log full (6 KiB)"); }
+        contents[size..size + timestamp.len()].copy_from_slice(&timestamp);
+        contents[size + timestamp.len()] = b' ';
+        contents[size + timestamp.len() + 1..end].copy_from_slice(entry);
+        let transaction = super::write_file::prepare(fs, disk, *cwd, path, &contents[..end], USER)?;
+        if let Err(error) = disk.commit(fs.start, fs.start + fs.blocks * 8, &transaction.changes[..transaction.count]) {
+            *valid = false;
+            return Err(error);
+        }
+        Ok(())
+        })
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            emit(b"agent log: ");
+            emit(error.as_bytes());
+            emit(b"; event not confirmed recorded\n");
+            usize::MAX
+        }
+    }
 }
 
 /// Execute a demo filesystem syscall using the kernel-owned session identity.

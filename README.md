@@ -28,6 +28,8 @@ P.S.: For other languages, please look out for alternative README files. For exa
 
 ## 📑 Organization
 
+- See [timer callbacks](20_timer_callbacks/TIMER_CALLBACKS.md) and
+  [container build tooling](docker/DOCKER_CONTAINERS.md) for directory-specific information.
 - Each tutorial contains a stand-alone, bootable `kernel` binary.
 - Each new tutorial extends the previous one.
 - Each tutorial `README` will have a short `tl;dr` section giving a brief overview of the additions,

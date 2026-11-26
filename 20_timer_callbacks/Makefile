@@ -34,8 +34,8 @@ else
     TEST_ARG = --test '*'
 endif
 
-# Default to single core unless overridden.
-QEMU_SMP ?= 1
+# QEMU's raspi3b machine requires four CPUs.
+QEMU_SMP ?= 4
 
 
 ##--------------------------------------------------------------------------------------------------
@@ -309,16 +309,20 @@ test_boot: $(KERNEL_BIN)
 ##------------------------------------------------------------------------------
 define KERNEL_TEST_RUNNER
 #!/usr/bin/env bash
+    set -e
 
     # The cargo test runner seems to change into the crate under test's directory. Therefore, ensure
     # this script executes from the root.
-    cd $(shell pwd)
+    cd "$(shell pwd)"
 
-    TEST_ELF=$$(echo $$1 | sed -e 's/.*target/target/g')
-    TEST_BINARY=$$(echo $$1.img | sed -e 's/.*target/target/g')
+    TEST_ELF="$$1"
+    TEST_PATCHED="$$1.ttables"
+    TEST_BINARY="$$1.img"
 
-    $(OBJCOPY_CMD) $$TEST_ELF $$TEST_BINARY
-    $(EXEC_TEST_DISPATCH) $(EXEC_QEMU) $(QEMU_TEST_ARGS) -kernel $$TEST_BINARY
+    cp "$$TEST_ELF" "$$TEST_PATCHED"
+    $(EXEC_TT_TOOL) $(BSP) "$$TEST_PATCHED"
+    $(OBJCOPY_CMD) "$$TEST_PATCHED" "$$TEST_BINARY"
+    $(EXEC_TEST_DISPATCH) $(EXEC_QEMU) $(QEMU_TEST_ARGS) -kernel "$$TEST_BINARY"
 endef
 
 export KERNEL_TEST_RUNNER

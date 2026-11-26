@@ -222,6 +222,7 @@ $qemuArgs = @(
     "-cpu", "max",
     "-smp", "$Smp,sockets=1,cores=$Smp,threads=1",
     "-m", "512",
+    "-rtc", "base=utc",
     "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=$($firmwareCode.Replace(',', ',,'))",
     "-drive", "if=pflash,format=raw,unit=1,file=$($firmwareVars.Replace(',', ',,'))",
     "-drive", "if=ide,index=0,media=disk,format=raw,${diskSnapshot}file=$($diskImage.Replace(',', ',,'))",

@@ -9,7 +9,7 @@ import re
 
 from generic import Granule64KiB
 
-_MEMORY_RS_PATH = "kernel/src/bsp/raspberrypi/memory.rs"
+_MEMORY_RS_PATH = "kernel/src/bsp/raspberrypi/kernel_raspberrypi_memory.rs"
 
 
 class RaspberryPi:

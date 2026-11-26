@@ -15,12 +15,14 @@ use core::{convert::From, iter::Step, num::NonZeroUsize, ops::Range};
 //--------------------------------------------------------------------------------------------------
 
 /// A wrapper type around [Address] that ensures page alignment.
+///
+/// Converting an unaligned address into this type panics; it is not rounded.
 #[derive(Copy, Clone, Debug, Eq, PartialOrd, PartialEq)]
 pub struct PageAddress<ATYPE: AddressType> {
     inner: Address<ATYPE>,
 }
 
-/// A type that describes a region of memory in quantities of pages.
+/// A half-open, page-aligned memory region; the start and end may be equal.
 #[derive(Copy, Clone, Debug, Eq, PartialOrd, PartialEq)]
 pub struct MemoryRegion<ATYPE: AddressType> {
     start: PageAddress<ATYPE>,
@@ -28,27 +30,31 @@ pub struct MemoryRegion<ATYPE: AddressType> {
 }
 
 /// Architecture agnostic memory attributes.
-#[allow(missing_docs)]
 #[derive(Copy, Clone, Debug, Eq, PartialOrd, PartialEq)]
 pub enum MemAttributes {
+    /// Cacheable normal memory.
     CacheableDRAM,
+    /// Device memory, such as memory-mapped peripheral registers.
     Device,
 }
 
 /// Architecture agnostic access permissions.
-#[allow(missing_docs)]
 #[derive(Copy, Clone, Debug, Eq, PartialOrd, PartialEq)]
 pub enum AccessPermissions {
+    /// Read-only mapping.
     ReadOnly,
+    /// Read-write mapping.
     ReadWrite,
 }
 
 /// Collection of memory attributes.
-#[allow(missing_docs)]
 #[derive(Copy, Clone, Debug, Eq, PartialOrd, PartialEq)]
 pub struct AttributeFields {
+    /// Memory type and caching behavior.
     pub mem_attributes: MemAttributes,
+    /// Mapping's read and write permissions.
     pub acc_perms: AccessPermissions,
+    /// Request that privileged execution be prohibited.
     pub execute_never: bool,
 }
 
@@ -136,11 +142,15 @@ impl<ATYPE: AddressType> Step for PageAddress<ATYPE> {
     }
 
     fn forward_checked(start: Self, count: usize) -> Option<Self> {
-        start.checked_offset(count as isize)
+        let delta = count.checked_mul(bsp::memory::mmu::KernelGranule::SIZE)?;
+        let address = start.inner.as_usize().checked_add(delta)?;
+        Some(Self::from(address))
     }
 
     fn backward_checked(start: Self, count: usize) -> Option<Self> {
-        start.checked_offset(-(count as isize))
+        let delta = count.checked_mul(bsp::memory::mmu::KernelGranule::SIZE)?;
+        let address = start.inner.as_usize().checked_sub(delta)?;
+        Some(Self::from(address))
     }
 }
 
@@ -148,7 +158,7 @@ impl<ATYPE: AddressType> Step for PageAddress<ATYPE> {
 // MemoryRegion
 //------------------------------------------------------------------------------
 impl<ATYPE: AddressType> MemoryRegion<ATYPE> {
-    /// Create an instance.
+    /// Create a half-open region. Panics when `start` exceeds `end_exclusive`.
     pub fn new(start: PageAddress<ATYPE>, end_exclusive: PageAddress<ATYPE>) -> Self {
         assert!(start <= end_exclusive);
 
@@ -177,7 +187,10 @@ impl<ATYPE: AddressType> MemoryRegion<ATYPE> {
         self.end_exclusive
     }
 
-    /// Returns the exclusive end page address.
+    /// Returns the page immediately before the exclusive end.
+    ///
+    /// Panics if the exclusive end is zero. For an empty region with a nonzero
+    /// end, the returned page is outside the region.
     pub fn end_inclusive_page_addr(&self) -> PageAddress<ATYPE> {
         self.end_exclusive.checked_offset(-1).unwrap()
     }
@@ -188,12 +201,14 @@ impl<ATYPE: AddressType> MemoryRegion<ATYPE> {
         self.as_range().contains(&page_addr)
     }
 
-    /// Checks if there is an overlap with another memory region.
+    /// Returns whether these half-open regions share at least one page.
+    ///
+    /// Empty regions never overlap, including when their endpoints are zero.
     pub fn overlaps(&self, other_region: &Self) -> bool {
-        let self_range = self.as_range();
-
-        self_range.contains(&other_region.start_page_addr())
-            || self_range.contains(&other_region.end_inclusive_page_addr())
+        self.start < self.end_exclusive
+            && other_region.start < other_region.end_exclusive
+            && self.start < other_region.end_exclusive
+            && other_region.start < self.end_exclusive
     }
 
     /// Returns the number of pages contained in this region.
@@ -227,8 +242,7 @@ impl<ATYPE: AddressType> MemoryRegion<ATYPE> {
     pub fn take_first_n_pages(&mut self, num_pages: NonZeroUsize) -> Result<Self, &'static str> {
         let count: usize = num_pages.into();
 
-        let left_end_exclusive = self.start.checked_offset(count as isize);
-        let left_end_exclusive = match left_end_exclusive {
+        let left_end_exclusive = match PageAddress::forward_checked(self.start, count) {
             None => return Err("Overflow while calculating left_end_exclusive"),
             Some(x) => x,
         };

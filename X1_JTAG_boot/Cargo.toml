@@ -3,6 +3,7 @@ name = "mingo"
 version = "0.8.0"
 authors = ["Andre Richter <andre.o.richter@gmail.com>"]
 edition = "2021"
+build = "jtag_build.rs"
 
 [profile.release]
 lto = true
@@ -14,7 +15,7 @@ bsp_rpi4 = ["tock-registers"]
 
 [[bin]]
 name = "kernel"
-path = "src/main.rs"
+path = "src/jtag_main.rs"
 
 ##--------------------------------------------------------------------------------------------------
 ## Dependencies

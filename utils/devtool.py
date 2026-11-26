@@ -84,9 +84,14 @@ class TutorialCrate:
     def tutorial(self) -> bool:
         return bool(self.folder) and self.folder[0].isdigit()
 
+    def _make_command(self) -> List[str]:
+        if Path(self.folder).name == "X1_JTAG_boot":
+            return ["make", "-f", "JtagMakefile"]
+        return ["make"]
+
     def clean(self) -> None:
         print(f"Cleaning {self.folder}")
-        run_checked(["make", "clean"], cwd=ROOT / self.folder, stdout=subprocess.DEVNULL)
+        run_checked([*self._make_command(), "clean"], cwd=ROOT / self.folder, stdout=subprocess.DEVNULL)
 
     def update(self) -> None:
         print(f"\n\nUpdating {self.folder}")
@@ -118,7 +123,7 @@ class TutorialCrate:
         print(f"\n\n{label} {self.folder} - BSP: {bsp}")
         env = os.environ.copy()
         env["BSP"] = bsp
-        command = ["make"]
+        command = self._make_command()
         if target:
             command.append(target)
         run_checked(command, cwd=ROOT / self.folder, env=env)

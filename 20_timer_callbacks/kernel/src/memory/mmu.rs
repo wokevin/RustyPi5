@@ -5,11 +5,11 @@
 //! Memory Management Unit.
 
 #[cfg(target_arch = "aarch64")]
-#[path = "../_arch/aarch64/memory/mmu.rs"]
+#[path = "../_arch/aarch64/memory/aarch64_mmu.rs"]
 mod arch_mmu;
 
 #[cfg(target_arch = "x86_64")]
-#[path = "../_arch/x86_64/memory/mmu.rs"]
+#[path = "../_arch/x86_64/memory/x86_64_mmu.rs"]
 mod arch_mmu;
 
 mod mapping_record;
@@ -30,11 +30,12 @@ pub use types::*;
 // Public Definitions
 //--------------------------------------------------------------------------------------------------
 
-/// MMU enable errors variants.
-#[allow(missing_docs)]
+/// Errors reported while enabling the MMU.
 #[derive(Debug)]
 pub enum MMUEnableError {
+    /// The architecture reports that the MMU is already enabled.
     AlreadyEnabled,
+    /// Another architecture-specific setup failure.
     Other(&'static str),
 }
 
@@ -182,13 +183,17 @@ pub fn kernel_add_mapping_record(
     mapping_record::kernel_add(name, virt_region, phys_region, attr);
 }
 
-/// MMIO remapping in the kernel translation tables.
+/// Map a physical MMIO range and return the virtual address of its first byte.
 ///
-/// Typically used by device drivers.
+/// Identical page-aligned device ranges reuse an existing mapping. Partially
+/// overlapping ranges are not deduplicated. A failed new mapping does not return
+/// the allocated virtual pages to the allocator and may leave pages mapped.
 ///
 /// # Safety
 ///
-/// - Same as `kernel_map_at_unchecked()`, minus the aliasing part.
+/// The caller must ensure the physical range is suitable for device-memory
+/// attributes and that accessing it, including through any existing or partially
+/// overlapping mappings, respects device and Rust aliasing requirements.
 pub unsafe fn kernel_map_mmio(
     name: &'static str,
     mmio_descriptor: &MMIODescriptor,

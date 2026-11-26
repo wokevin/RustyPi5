@@ -183,6 +183,10 @@ pub fn kernel_add(
     KERNEL_MAPPING_RECORD.write(|mr| mr.add(name, virt_region, phys_region, attr))
 }
 
+/// Reuse an existing device mapping with the same page-aligned physical range.
+///
+/// Records the additional user and returns the mapped page's virtual base;
+/// the caller must add the descriptor's offset within that page.
 pub fn kernel_find_and_insert_mmio_duplicate(
     mmio_descriptor: &MMIODescriptor,
     new_user: &'static str,

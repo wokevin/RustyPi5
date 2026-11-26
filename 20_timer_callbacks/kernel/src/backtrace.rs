@@ -5,11 +5,11 @@
 //! Backtracing support.
 
 #[cfg(target_arch = "aarch64")]
-#[path = "_arch/aarch64/backtrace.rs"]
+#[path = "_arch/aarch64/aarch64_backtrace.rs"]
 mod arch_backtrace;
 
 #[cfg(target_arch = "x86_64")]
-#[path = "_arch/x86_64/backtrace.rs"]
+#[path = "_arch/x86_64/x86_64_backtrace.rs"]
 mod arch_backtrace;
 
 use crate::{

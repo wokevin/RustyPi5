@@ -13,7 +13,7 @@ bsp_rpi5 = ["tock-registers"]
 bsp_host = []
 bsp_hyperv_x86 = []
 bsp_qemu_x86 = ["qemu"]
-test_build = []
+test_build = ["qemu-exit"]
 
 # When building for QEMU (raspi3b/raspi4b), secondary cores must be released via PSCI CPU_ON.
 # QEMU's emulated firmware implements PSCI, not the classic Raspberry Pi ROM spin-table mechanism
@@ -49,6 +49,7 @@ test-macros = { path = "../libraries/test-macros" }
 # Unit tests are done in the library part of the kernel.
 [lib]
 name = "libkernel"
+path = "src/kernel_library.rs"
 test = true
 
 # Disable unit tests for the kernel binary.

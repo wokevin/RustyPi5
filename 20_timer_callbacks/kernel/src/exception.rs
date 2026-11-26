@@ -5,13 +5,14 @@
 //! Synchronous and asynchronous exception handling.
 
 #[cfg(target_arch = "aarch64")]
-#[path = "_arch/aarch64/exception.rs"]
+#[path = "_arch/aarch64/aarch64_exception.rs"]
 mod arch_exception;
 
 #[cfg(target_arch = "x86_64")]
-#[path = "_arch/x86_64/exception.rs"]
+#[path = "_arch/x86_64/x86_64_exception.rs"]
 mod arch_exception;
 
+#[path = "exception/irq_management.rs"]
 pub mod asynchronous;
 
 //--------------------------------------------------------------------------------------------------
