@@ -3,8 +3,10 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -68,6 +70,27 @@ class DevtoolTests(unittest.TestCase):
                          ["make", "-f", "JtagMakefile"])
         self.assertEqual(devtool.TutorialCrate("20_timer_callbacks")._make_command(), ["make"])
 
+    def test_diff_pair_invokes_powershell_on_windows(self):
+        tool = devtool.DevTool([])
+        with patch.object(devtool.os, "name", "nt"), \
+             patch.object(devtool.shutil, "which", return_value="powershell"), \
+             patch.object(devtool, "run_checked") as run:
+            tool.diff_pair("19_old", "20_new", 6)
+        run.assert_called_once_with(["powershell", "-NoProfile", "-File",
+                                     "utils/diff_tut_folders.ps1", "19_old", "20_new"])
+
+    def test_diff_pair_preserves_bash_on_non_windows(self):
+        tool = devtool.DevTool([])
+        with patch.object(devtool.os, "name", "posix"), patch.object(devtool, "run_checked") as run:
+            tool.diff_pair("19_old", "20_new", 6)
+        run.assert_called_once_with(["bash", "utils/diff_tut_folders.bash", "19_old", "20_new"])
+
+    def test_diff_pair_reports_missing_powershell(self):
+        tool = devtool.DevTool([])
+        with patch.object(devtool.os, "name", "nt"), patch.object(devtool.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(devtool.CommandFailed, "PowerShell is required"):
+                tool.diff_pair("19_old", "20_new", 6)
+
     def test_devtool_keeps_its_tracked_symlink_blob_and_mode(self):
         launcher = ROOT / "devtool"
         target = os.readlink(launcher) if launcher.is_symlink() else launcher.read_text(encoding="utf-8")
@@ -82,6 +105,94 @@ class DevtoolTests(unittest.TestCase):
         self.assertTrue(setup_mode.startswith("100755 "))
         setup = (ROOT / "contributor_setup.sh").read_text(encoding="utf-8")
         self.assertIn('basename "$0"', setup)
+
+
+class DocumentationDiffTests(unittest.TestCase):
+    def setUp(self):
+        self.shell = shutil.which("pwsh") or shutil.which("powershell")
+        if not self.shell:
+            self.skipTest("PowerShell is unavailable")
+        self.temp = tempfile.TemporaryDirectory(prefix="rustypi5 diff test ")
+        self.addCleanup(self.temp.cleanup)
+        self.old = Path(self.temp.name) / "old folder"
+        self.new = Path(self.temp.name) / "new folder"
+        self.old.mkdir()
+        self.new.mkdir()
+        self.script = ROOT / "utils" / "diff_tut_folders.ps1"
+
+    def run_generator(self):
+        return subprocess.run([self.shell, "-NoProfile", "-File", str(self.script),
+                               str(self.old), str(self.new)], capture_output=True, text=True)
+
+    def test_both_document_names_and_diff_contents(self):
+        (self.old / "sample.txt").write_text("old 10%\n", encoding="utf-8")
+        (self.new / "sample.txt").write_text("new 20%\n", encoding="utf-8")
+        (self.new / "added.txt").write_text("added\n", encoding="utf-8")
+        (self.old / "removed.txt").write_text("removed\n", encoding="utf-8")
+        (self.old / "Cargo.lock").write_text("old lock\n", encoding="utf-8")
+        (self.new / "Cargo.lock").write_text("new lock\n", encoding="utf-8")
+        for name in ("README.md", "TIMER_CALLBACKS.md"):
+            with self.subTest(name=name):
+                document = self.new / name
+                document.write_bytes(b"# Heading\r\n\r\n## Diff to previous\r\nold diff\r\n")
+                result = self.run_generator()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                content = document.read_bytes()
+                self.assertIn(b"# Heading\r\n\r\n## Diff to previous\r\n```diff\r\n", content)
+                self.assertIn(b"-old 10modulo", content)
+                self.assertIn(b"+new 20modulo", content)
+                self.assertIn(b"+added", content)
+                self.assertIn(b"-removed", content)
+                self.assertEqual(content.count(b"\r\n\r\ndiff -uNr "), 3)
+                self.assertNotIn(b"Cargo.lock", content)
+                self.assertNotIn(b"old diff", content)
+                document.unlink()
+
+    def test_identical_directories_produce_empty_diff(self):
+        document = self.new / "README.md"
+        document.write_text("# Heading\n", encoding="utf-8")
+        result = self.run_generator()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(document.read_text(encoding="utf-8"),
+                         "# Heading\n\n## Diff to previous\n```diff\n\n\n```\n")
+
+    def test_missing_document_and_directory_fail_without_modification(self):
+        result = self.run_generator()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing tutorial documentation", result.stderr)
+        document = self.new / "README.md"
+        document.write_text("unchanged\n", encoding="utf-8")
+        self.old.rmdir()
+        result = self.run_generator()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Tutorial directory does not exist", result.stderr)
+        self.assertEqual(document.read_text(encoding="utf-8"), "unchanged\n")
+
+    def test_utf8_diff_and_document_are_preserved(self):
+        (self.old / "sample.txt").write_text("caf\u00e9\n", encoding="utf-8")
+        (self.new / "sample.txt").write_text("na\u00efve\n", encoding="utf-8")
+        document = self.new / "README.md"
+        for bom in (b"", b"\xef\xbb\xbf"):
+            with self.subTest(bom=bool(bom)):
+                document.write_bytes(bom + "# R\u00e9sum\u00e9\n".encode("utf-8"))
+                result = self.run_generator()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                content = document.read_bytes()
+                self.assertEqual(content.startswith(b"\xef\xbb\xbf"), bool(bom))
+                self.assertIn("# R\u00e9sum\u00e9".encode("utf-8"), content)
+                self.assertIn("-caf\u00e9".encode("utf-8"), content)
+                self.assertIn("+na\u00efve".encode("utf-8"), content)
+
+    def test_missing_diff_does_not_change_document(self):
+        document = self.new / "README.md"
+        document.write_text("unchanged\n", encoding="utf-8")
+        env = os.environ.copy()
+        env["PATH"] = str(Path(self.temp.name))
+        result = subprocess.run([self.shell, "-NoProfile", "-File", str(self.script),
+                                 str(self.old), str(self.new)], capture_output=True, text=True, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GNU diff is required", result.stderr)
+        self.assertEqual(document.read_text(encoding="utf-8"), "unchanged\n")
 
 
 class PreCommitTests(unittest.TestCase):

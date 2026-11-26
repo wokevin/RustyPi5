@@ -301,7 +301,13 @@ class DevTool:
             print(f"Skipping {original}: Too noisy due to change to virtual manifest")
             return
         print(f"Diffing  {original.ljust(padding)} -> {updated}")
-        run_checked(["bash", "utils/diff_tut_folders.bash", original, updated])
+        if os.name == "nt":
+            shell = shutil.which("pwsh") or shutil.which("powershell")
+            if not shell:
+                raise CommandFailed("PowerShell is required to generate tutorial differences on Windows")
+            run_checked([shell, "-NoProfile", "-File", "utils/diff_tut_folders.ps1", original, updated])
+        else:
+            run_checked(["bash", "utils/diff_tut_folders.bash", original, updated])
 
     @staticmethod
     def tutorial_number(folder: str) -> int:

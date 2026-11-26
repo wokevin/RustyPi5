@@ -90,6 +90,11 @@ The tutorials are primarily targeted at **Linux**-based distributions. Most stuf
    These provide ELF processing and serial support. Use a virtual environment
    if your Python installation does not allow system-wide package installation.
 
+The `python3 utils/devtool.py diff` documentation generator uses PowerShell on
+Windows and Bash elsewhere. Both versions require GNU `diff` on PATH. On Windows,
+Git for Windows provides `diff.exe`; add its `usr/bin` directory to PATH if necessary.
+The scripts can also be run directly with the original and updated directory paths.
+
 [docker group]: https://docs.docker.com/engine/install/linux-postinstall/
 [Rust Analyzer extension]: https://marketplace.visualstudio.com/items?itemName=matklad.rust-analyzer
 
