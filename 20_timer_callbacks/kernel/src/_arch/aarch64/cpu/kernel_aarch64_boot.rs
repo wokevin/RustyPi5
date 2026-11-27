@@ -15,9 +15,22 @@ use crate::{memory, memory::Address};
 use aarch64_cpu::{asm, registers::*};
 use core::{
     arch::global_asm,
-    sync::atomic::{compiler_fence, Ordering},
+    sync::atomic::{compiler_fence, AtomicU64, Ordering},
 };
 use tock_registers::interfaces::Writeable;
+
+// Written once by the boot core after BSS initialization, before Rust or secondary cores run.
+#[no_mangle]
+static ARM_BOOT_FIRMWARE_ARGUMENT: AtomicU64 = AtomicU64::new(0);
+
+/// The unvalidated initial x0 value supplied to the AArch64 boot core.
+///
+/// On a compatible boot protocol this may be the physical device-tree address.
+/// Zero means no address was supplied. It is not mapped, validated, or reserved
+/// by this function, and must not be dereferenced without establishing those properties.
+pub fn firmware_boot_argument() -> u64 {
+    ARM_BOOT_FIRMWARE_ARGUMENT.load(Ordering::Relaxed)
+}
 
 // Assembly counterpart to this file.
 global_asm!(
@@ -100,10 +113,13 @@ pub unsafe extern "C" fn _start_rust(
     virt_boot_core_stack_end_exclusive_addr: u64,
     virt_kernel_init_addr: u64,
 ) -> ! {
-    // TEMP: raw UART sanity print, MMU is still off here, physical addressing is valid.
-    let uart_dr = 0x3F20_1000 as *mut u8;
-    for &b in b"START_RUST REACHED\r\n" {
-        core::ptr::write_volatile(uart_dr, b);
+    // The early raw UART address is specific to Pi 3.
+    #[cfg(feature = "bsp_rpi3")]
+    {
+        let uart_dr = 0x3F20_1000 as *mut u8;
+        for &b in b"START_RUST REACHED\r\n" {
+            core::ptr::write_volatile(uart_dr, b);
+        }
     }
 
     prepare_el2_to_el1_transition(
@@ -115,9 +131,13 @@ pub unsafe extern "C" fn _start_rust(
     let addr = Address::new(phys_kernel_tables_base_addr as usize);
     memory::mmu::enable_mmu_and_caching(addr).unwrap();
 
-    // TEMP: second sanity print, right after MMU enable, still physical addressing valid pre-eret.
-    for &b in b"MMU ENABLED\r\n" {
-        core::ptr::write_volatile(uart_dr, b);
+    // EL1's MMU is enabled, while EL2 still uses physical addressing before eret.
+    #[cfg(feature = "bsp_rpi3")]
+    {
+        let uart_dr = 0x3F20_1000 as *mut u8;
+        for &b in b"MMU ENABLED\r\n" {
+            core::ptr::write_volatile(uart_dr, b);
+        }
     }
 
     prepare_backtrace_reset();

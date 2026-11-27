@@ -92,6 +92,21 @@ name and architecture fields, and 64-byte tensor names. It assumes little-endian
 GGUF v3. Model import, integrity verification, complete architecture and tensor
 validation, a tokenizer and inference runtime are still needed.
 
+The independent `model-compute` library provides scalar matrix-vector
+multiplication for GGML Q4_0 and Q8_0 blocks. It uses no allocator and has no
+operating-system dependency. It is not connected to the shell or model reader,
+and does not support Q4_K or other formats. It does not execute a model; model
+architecture, attention, tokenization and generation remain to be implemented.
+The host tests and bare-metal ARM compilation check run from `20_timer_callbacks`:
+
+```powershell
+cargo test --offline -p model-compute
+cargo check --offline -p model-compute --target aarch64-unknown-none-softfloat
+```
+
+The ARM check is compilation only; the code has not been run on Pi hardware,
+and floating-point availability and performance there remain unverified.
+
 ## Language
 
 - Variables: `let name = expression;` and `name = expression;`.

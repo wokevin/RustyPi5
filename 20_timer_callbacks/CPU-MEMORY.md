@@ -116,10 +116,44 @@ and console syscalls are still synchronous on the calling CPU.
 
 This milestone is validated on **QEMU x86**, not physical Pi 5. The Pi BSP still
 uses a fixed candidate CPU list and an unverified firmware release convention.
-Real Pi 5 work requires passing/parsing its device tree, verifying its CPU release
-method, and wiring its interrupt controller and RP1/USB platform support. It is
-not enabled or claimed by this change. Hyper-V uses shared x86 code but has not
-been runtime-tested here.
+AArch64 boot now preserves the firmware's initial x0 argument, which may be a
+physical device-tree address under the applicable boot protocol. The value is not
+yet validated, mapped, reserved, or parsed at boot. The kernel now includes a
+bounded, allocation-free flattened device-tree reader for an already accessible
+slice. It checks the header, block boundaries and token structure. Its separate
+compatible-node scan validates compatible string lists and status values across
+the entire tree, excludes nodes with disabled ancestors, and returns a node name
+and tree-local ordinal rather than a device address. It has been tested on
+synthetic data and generated QEMU ARM `virt` data, not a Pi 5 tree. It does not
+apply reservations, resolve overlays or dependencies, or interpret addresses,
+interrupts and phandles. A match does not establish that device access is safe.
+Real Pi 5 work still requires safely mapping and reserving the firmware blob,
+interpreting its bus mappings and device properties, verifying CPU release, and
+wiring its interrupt controller and RP1/USB platform support. Pi 5 hardware
+support is not established. Hyper-V uses shared x86 code but has not been
+runtime-tested here.
+
+From `20_timer_callbacks`, run the parser's host tests and, separately, its
+QEMU-generated tree test (the generated file is disposable):
+
+```powershell
+rustc --edition=2021 --test .\tests\device_tree_tests.rs -o .\target\device-tree-tests.exe
+.\target\device-tree-tests.exe
+& 'C:\Program Files\qemu\qemu-system-aarch64.exe' -M 'virt,dumpdtb=target\device-tree-test-qemu.dtb' -cpu cortex-a57 -m 256M -display none
+$env:RUSTYPI5_TEST_DTB = (Resolve-Path .\target\device-tree-test-qemu.dtb).Path
+.\target\device-tree-tests.exe --ignored
+```
+
+Pi 5 USB support is required alongside NVMe, but is not implemented. The
+[Raspberry Pi 5 device tree](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts)
+enables two [RP1 DWC3 host controllers](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/arch/arm64/boot/dts/broadcom/rp1.dtsi),
+not the Pi 3's DWC2 controller. Supporting them needs verified RP1 access, DWC3
+host setup, xHCI queues and DMA, USB enumeration and class drivers. Keyboard,
+mouse and USB storage each need their own class support; USB storage also needs
+the filesystem connected to a suitable block-device backend. None of those
+paths are established on Pi 5, and the existing Pi 3 DWC2 code does not perform
+USB transfers or device enumeration. Controller and DMA setup must be validated
+before attaching it to real devices.
 
 Only QEMU's reserved CPU enables hardware interrupts for the worker. The shell
 CPU still enters ring 3 with IF clear, and its synchronous input syscall polls

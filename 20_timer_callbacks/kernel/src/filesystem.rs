@@ -5,6 +5,9 @@
 //! Mount validates metadata before use. The backing disk must not be modified
 //! externally while mounted; checksums detect corruption, not tampering.
 
+#[path = "gpt_partitions.rs"]
+pub mod gpt;
+
 #[allow(dead_code)]
 #[path = "filesystem/allocator.rs"]
 mod allocator;
@@ -156,70 +159,16 @@ impl Filesystem {
     /// Returns an error for invalid metadata, unavailable recovery, or I/O
     /// failure; it does not fabricate an empty filesystem.
     pub fn mount(disk: &mut impl SectorRead) -> Result<Self, &'static str> {
+        let matches = gpt::inspect(disk, gpt::Selector::Type(ROOT_TYPE))?;
+        if matches.count > 1 {
+            return Err("Multiple RustyPi5 root partitions");
+        }
+        let partition = matches.first.ok_or("RustyPi5 root partition not found")?;
+        let (start, end) = (partition.first_lba, partition.last_lba);
+        if start % 8 != 0 {
+            return Err("Invalid root partition bounds");
+        }
         let mut sector = [0u8; 512];
-        disk.read_sector(1, &mut sector)?;
-        if &sector[..8] != b"EFI PART"
-            || u32_at(&sector, 8) != 0x10000
-            || u32_at(&sector, 12) != 92
-            || u64_at(&sector, 24) != 1
-            || u64_at(&sector, 32) != disk.sectors().checked_sub(1).ok_or("Disk too small")?
-            || u32_at(&sector, 80) != 128
-            || u32_at(&sector, 84) != 128
-        {
-            return Err("Unsupported GPT layout");
-        }
-        let expected = u32_at(&sector, 16);
-        sector[16..20].fill(0);
-        if !crc_update(!0, &sector[..92]) != expected {
-            return Err("GPT header checksum mismatch");
-        }
-        let table = u64_at(&sector, 72);
-        let first_usable = u64_at(&sector, 40);
-        let last_usable = u64_at(&sector, 48);
-        if table < 2
-            || table.checked_add(32).map_or(true, |end| end > first_usable)
-            || last_usable >= disk.sectors()
-            || first_usable > last_usable
-        {
-            return Err("Invalid GPT bounds");
-        }
-        let table_crc = u32_at(&sector, 88);
-        let mut state = !0;
-        let mut partition = None;
-        let mut ranges = [(0u64, 0u64); 128];
-        let mut range_count = 0;
-        for index in 0..32 {
-            disk.read_sector(table + index, &mut sector)?;
-            state = crc_update(state, &sector);
-            for entry in sector.chunks_exact(128) {
-                if entry[..16].iter().all(|byte| *byte == 0) {
-                    continue;
-                }
-                let start = u64_at(entry, 32);
-                let end = u64_at(entry, 40);
-                if start < first_usable || start > end || end > last_usable {
-                    return Err("Invalid GPT partition bounds");
-                }
-                if ranges[..range_count].iter().any(|&(first, last)| start <= last && first <= end) {
-                    return Err("Overlapping GPT partitions");
-                }
-                ranges[range_count] = (start, end);
-                range_count += 1;
-                if entry[..16] == ROOT_TYPE {
-                    if partition.is_some() {
-                        return Err("Multiple RustyPi5 root partitions");
-                    }
-                    if start % 8 != 0 {
-                        return Err("Invalid root partition bounds");
-                    }
-                    partition = Some((start, end));
-                }
-            }
-        }
-        if !state != table_crc {
-            return Err("GPT partition checksum mismatch");
-        }
-        let (start, end) = partition.ok_or("RustyPi5 root partition not found")?;
         if end - start + 1 < 88 {
             return Err("Root partition too small");
         }

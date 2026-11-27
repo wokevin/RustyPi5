@@ -39,6 +39,9 @@
 // fn _start()
 //------------------------------------------------------------------------------
 _start:
+	// Preserve the firmware argument before using x0 for early boot work.
+	mov	x19, x0
+
 	// Only proceed if the core executes in EL2. Park it otherwise.
 	mrs	x0, CurrentEL
 	cmp	x0, {CONST_CURRENTEL_EL2}
@@ -65,6 +68,10 @@ _start:
 
 	// Prepare the jump to Rust code.
 .L_prepare_rust:
+	// Store after clearing BSS; the value remains an untrusted physical address.
+	ADR_REL x4, ARM_BOOT_FIRMWARE_ARGUMENT
+	str	x19, [x4]
+
 	// Load the base address of the kernel's translation tables.
 	ldr	x0, PHYS_KERNEL_TABLES_BASE_ADDR // provided by bsp/__board_name__/memory/mmu.rs
 

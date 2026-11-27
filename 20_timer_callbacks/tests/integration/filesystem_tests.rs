@@ -364,6 +364,87 @@ fn deletion_checks_parent_permissions_sticky_bit_and_current_directory() {
 }
 
 #[test]
+fn gpt_inspection_returns_partition_details_without_writes() {
+    let mut disk = Disk::open();
+    use filesystem::gpt::{inspect, Selector};
+    let first = inspect(&mut disk, Selector::Index(0)).unwrap().first.unwrap();
+    let root = inspect(&mut disk, Selector::Index(1)).unwrap().first.unwrap();
+    assert_eq!((first.index, first.first_lba, first.last_lba), (0, 2048, ROOT - 1));
+    assert_eq!((root.index, root.first_lba, root.last_lba), (1, ROOT, ROOT + 262143));
+    let name = String::from_utf16(&root.name).unwrap();
+    assert_eq!(name.trim_end_matches('\0'), "RustyPi5 root");
+    assert_ne!(first.unique_guid, root.unique_guid);
+    let selected = inspect(&mut disk, Selector::Type(root.type_guid)).unwrap();
+    assert_eq!(selected.count, 1);
+    assert_eq!(selected.first, Some(root));
+    let unused = inspect(&mut disk, Selector::Index(127)).unwrap();
+    assert_eq!(unused.count, 0);
+    assert_eq!(unused.first, None);
+    assert_eq!(inspect(&mut disk, Selector::Index(128)).err(), Some("Invalid GPT entry index"));
+    assert!(disk.overlay.is_empty());
+}
+
+#[test]
+fn gpt_inspection_propagates_io_and_checksum_errors() {
+    use filesystem::gpt::{inspect, Selector};
+    let mut disk = Disk::open();
+    disk.fail_at = Some(33);
+    assert_eq!(inspect(&mut disk, Selector::Index(0)).err(), Some("Injected disk failure"));
+    disk.fail_at = None;
+    disk.change(33, |bytes| bytes[16] ^= 1);
+    assert_eq!(inspect(&mut disk, Selector::Index(0)).err(), Some("GPT partition checksum mismatch"));
+}
+
+#[test]
+fn gpt_inspection_handles_a_full_table_and_counts_duplicate_types() {
+    use filesystem::gpt::{inspect, Selector};
+    let mut disk = Disk::open();
+    for index in 0..128 {
+        disk.partition(index, 2048 + index as u64, 2048 + index as u64, true);
+    }
+    let matches = inspect(&mut disk, Selector::Type([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])).unwrap();
+    assert_eq!(matches.count, 128);
+    assert_eq!(matches.first.unwrap().index, 0);
+    let last = inspect(&mut disk, Selector::Index(127)).unwrap();
+    assert_eq!(last.count, 1);
+    assert_eq!(last.first.unwrap().first_lba, 2175);
+}
+
+#[test]
+fn gpt_rejects_usable_range_including_backup_header() {
+    let mut disk = Disk::open();
+    let backup = disk.sectors - 1;
+    disk.change(1, |header| {
+        header[48..56].copy_from_slice(&backup.to_le_bytes());
+        header[16..20].fill(0);
+        let checksum = crc(&header[..92]);
+        header[16..20].copy_from_slice(&checksum.to_le_bytes());
+    });
+    assert_eq!(filesystem::gpt::inspect(&mut disk, filesystem::gpt::Selector::Index(0)).err(), Some("Invalid GPT bounds"));
+}
+
+#[test]
+fn mount_rejects_missing_duplicate_and_unaligned_roots() {
+    let mut missing = Disk::open();
+    missing.partition(1, 0, 0, false);
+    assert_eq!(Filesystem::mount(&mut missing).err(), Some("RustyPi5 root partition not found"));
+
+    let mut duplicate = Disk::open();
+    duplicate.change(2, |sector| {
+        sector.copy_within(128..256, 256);
+        sector[288..296].copy_from_slice(&(ROOT + 262144).to_le_bytes());
+        sector[296..304].copy_from_slice(&(ROOT + 262151).to_le_bytes());
+    });
+    duplicate.partition(3, 0, 0, false);
+    assert_eq!(Filesystem::mount(&mut duplicate).err(), Some("Multiple RustyPi5 root partitions"));
+
+    let mut unaligned = Disk::open();
+    unaligned.change(2, |sector| sector[160..168].copy_from_slice(&(ROOT + 1).to_le_bytes()));
+    unaligned.partition(3, 0, 0, false);
+    assert_eq!(Filesystem::mount(&mut unaligned).err(), Some("Invalid root partition bounds"));
+}
+
+#[test]
 fn gpt_rejects_overlapping_or_out_of_bounds_partitions() {
     for (index, start, end, error) in [
         (0, ROOT - 8, ROOT, "Overlapping GPT partitions"),

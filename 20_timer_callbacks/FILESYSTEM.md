@@ -42,6 +42,33 @@ The formatter operates on a regular image file, not a physical disk. Formatting
 and image updates fail explicitly on invalid metadata or insufficient ESP space.
 A mount failure is a boot error, not an empty or fabricated filesystem.
 
+To preview the fixed QEMU x86 image layout without writing an image, from
+`20_timer_callbacks` run:
+
+```powershell
+python -B .\tools\disk_image.py plan .\target\planned-test.img
+```
+
+The preview requires a nonexistent `.img` path in an existing directory and
+shows sector counts and partition offsets; it does not reserve the path or
+validate boot artifacts. Creation still uses exclusive creation and requires
+both x86 UEFI artifacts. This is not a Pi 5 installer or a physical-drive
+formatter, and its layout must not be assumed suitable for Pi firmware. Pi 5
+installation and explicit approval for any physical-drive writes remain future
+work.
+
+The shared kernel GPT reader can inspect occupied entries without writing and
+is compiled for ARM as well as x86. It accepts the existing 512-byte-sector,
+128-entry GPT format and validates the primary header, partition checksum,
+bounds and overlap. It keeps up to 128 LBA pairs for overlap checks instead of
+holding the full decoded table on the stack. Each index or type query scans and
+validates the entire table before returning a result. Callers must prevent disk
+changes across inspection and use; multiple queries are not an atomic snapshot.
+It does not check the backup GPT, protective MBR, unique GUIDs or partition
+contents. Other GPT layouts fail explicitly; a successful read is not proof
+that a drive is safe to format. There is still no Pi 5 NVMe backend, installer
+UI, physical-drive selection or write path.
+
 `-TestName storage` selects a separate disposable test disk under
 `target\qemu-test-storage`; it is created if missing and reused on later runs.
 The launcher enables the reserved journal on an older test image only when its
@@ -217,6 +244,19 @@ than being interpreted as defaults. The initial reader uses bounded, polled
 primary-master IDE PIO (LBA28) for this QEMU PC configuration, with disk-error
 and timeout reporting. It is not a general SATA, NVMe, virtio, Raspberry Pi, or
 Hyper-V storage driver.
+
+Pi 5 NVMe support is not yet operational. A standalone Identify Namespace
+parser validates geometry for a future 512-byte, metadata-free block reader;
+it does not communicate with a controller or access a disk. PCIe initialization,
+DMA mapping and coherency, NVMe queues and commands, filesystem integration,
+and hardware verification are still required. Do not format or write a physical
+SSD based on this groundwork. The parser's host tests can be run from
+`20_timer_callbacks`:
+
+```powershell
+rustc --edition=2021 --test .\tests\nvme_namespace_tests.rs -o .\target\nvme-namespace-tests.exe
+.\target\nvme-namespace-tests.exe
+```
 
 Data-content checksums, inode-slot reuse, links, per-process filesystem state,
 login, and executable loading remain future work. `writefile` and `append` support

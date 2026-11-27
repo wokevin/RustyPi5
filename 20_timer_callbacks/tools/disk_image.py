@@ -268,16 +268,41 @@ def create_disk(path, shim, kernel):
         os.fsync(stream.fileno())
 
 
+def preview_create(path):
+    """Describe the fixed QEMU layout without creating or changing any file.
+
+    This is informational, not a reservation: the path may change before create.
+    """
+    path = check_image_path(path)
+    if os.path.lexists(path):
+        raise FileExistsError(f"Image already exists: {path}")
+    if not path.parent.is_dir():
+        raise ValueError(f"Image directory does not exist: {path.parent}")
+    print("QEMU x86 image only; not a Raspberry Pi installer or a physical disk.")
+    print(f"New image: {path.absolute()}")
+    print(f"Disk: {DISK_SECTORS} sectors, {DISK_SECTORS * SECTOR} bytes; sector size {SECTOR} bytes")
+    print(f"FAT32 EFI: start LBA {ESP_START}, {ESP_SECTORS} sectors; x86 UEFI boot files")
+    print(f"RustyPi5FS root: start LBA {ROOT_START}, {ROOT_SECTORS} sectors")
+    print("Preview only: nothing written. Create requires a UEFI shim and kernel ELF.")
+
+
 def main():
-    """Run the create or in-place boot-update command and report its image path."""
+    """Preview or create a QEMU image, or update its boot files in place."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["create", "update-boot"])
+    parser.add_argument("operation", choices=["plan", "create", "update-boot"])
     parser.add_argument("image", type=Path)
-    parser.add_argument("--shim", required=True, type=Path)
-    parser.add_argument("--kernel", required=True, type=Path)
+    parser.add_argument("--shim", type=Path)
+    parser.add_argument("--kernel", type=Path)
     parser.add_argument("--enable-journal", action="store_true", help="enable the journal on a disposable legacy image")
     args = parser.parse_args()
     args.image = check_image_path(args.image)
+    if args.operation == "plan":
+        if args.shim is not None or args.kernel is not None or args.enable_journal:
+            parser.error("plan does not accept boot files or --enable-journal")
+        preview_create(args.image)
+        return
+    if args.shim is None or args.kernel is None:
+        parser.error("create and update-boot require --shim and --kernel")
     if args.operation == "create":
         create_disk(args.image, args.shim, args.kernel)
     else:

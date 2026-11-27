@@ -3,6 +3,7 @@
 import hashlib
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -102,6 +103,37 @@ class DiskTests(unittest.TestCase):
                 disk.check_image_path(path)
         with self.assertRaisesRegex(ValueError, "regular .img"):
             disk.check_image_path(self.directory)
+
+    def test_preview_describes_actual_layout_without_creating_file(self):
+        destination = self.directory / "planned image.img"
+        result = subprocess.run([sys.executable, "-B", disk.__file__, "plan", str(destination)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("QEMU x86 image only", result.stdout)
+        self.assertIn(f"{disk.DISK_SECTORS * disk.SECTOR} bytes", result.stdout)
+        self.assertIn(f"start LBA {disk.ESP_START}, {disk.ESP_SECTORS} sectors", result.stdout)
+        self.assertIn(f"start LBA {disk.ROOT_START}, {disk.ROOT_SECTORS} sectors", result.stdout)
+        self.assertIn("nothing written", result.stdout)
+        self.assertFalse(destination.exists())
+
+    def test_preview_rejects_existing_invalid_and_missing_parent_paths(self):
+        before = self.root_hash()
+        for destination in [self.image, self.directory / "missing" / "new.img", "NUL.img"]:
+            result = subprocess.run([sys.executable, "-B", disk.__file__, "plan", str(destination)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertNotIn("Preview only: nothing written", result.stdout)
+        self.assertEqual(self.root_hash(), before)
+
+    def test_preview_rejects_mutation_options_and_create_requires_artifacts(self):
+        destination = self.directory / "new.img"
+        for options in [["plan", str(destination), "--enable-journal"],
+                        ["plan", str(destination), "--shim", str(self.shim)],
+                        ["create", str(destination)]]:
+            result = subprocess.run([sys.executable, "-B", disk.__file__, *options],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertFalse(destination.exists())
 
     def test_missing_payload_does_not_create_an_image(self):
         image = self.directory / "missing.img"

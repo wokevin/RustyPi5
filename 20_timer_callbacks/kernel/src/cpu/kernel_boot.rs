@@ -11,3 +11,6 @@ mod arch_boot;
 #[cfg(target_arch = "x86_64")]
 #[path = "../_arch/x86_64/cpu/kernel_x86_64_boot.rs"]
 mod arch_boot;
+
+#[cfg(target_arch = "aarch64")]
+pub use arch_boot::firmware_boot_argument;
