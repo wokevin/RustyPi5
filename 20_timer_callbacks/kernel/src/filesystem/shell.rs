@@ -9,8 +9,10 @@ use crate::{
     synchronization::{interface::Mutex, SpinLock},
 };
 
-pub use crate::user::{SYS_LS, SYS_PWD, SYS_CD, SYS_CAT, SYS_MKDIR, SYS_MKFILE,
-    SYS_WRITEFILE, SYS_APPEND, SYS_RM, SYS_RMDIR};
+pub use crate::user::{
+    SYS_APPEND, SYS_CAT, SYS_CD, SYS_LS, SYS_MKDIR, SYS_MKFILE, SYS_PWD, SYS_RM, SYS_RMDIR,
+    SYS_WRITEFILE,
+};
 const USER: Identity = Identity {
     uid: 1000,
     gid: 1000,
@@ -31,7 +33,14 @@ pub fn init() -> Result<(), &'static str> {
     let mut disk = Ata::open()?;
     let fs = Filesystem::mount(&mut disk)?;
     let cwd = fs.lookup(&mut disk, 0, b"/home/usera", USER)?;
-    SESSION.lock(|session| *session = Some(Session { disk, fs, cwd, valid: true }));
+    SESSION.lock(|session| {
+        *session = Some(Session {
+            disk,
+            fs,
+            cwd,
+            valid: true,
+        })
+    });
     Ok(())
 }
 
@@ -54,7 +63,9 @@ fn emit(bytes: &[u8]) {
 pub fn read_file(path: &[u8], output: &mut [u8]) -> Result<usize, &'static str> {
     SESSION.lock(|session| {
         let session = session.as_mut().ok_or("Filesystem not mounted")?;
-        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
+        if !session.valid {
+            return Err("Filesystem requires reboot and recovery");
+        }
         let Session { disk, fs, cwd, .. } = session;
         let inode = fs.lookup(disk, *cwd, path, USER)?;
         fs.read_file(disk, inode, USER, output)
@@ -82,37 +93,53 @@ pub fn log_agent_event(event: usize) -> usize {
         let mut path = *b"/home/usera/agent-0000-00-00.log";
         path[18..28].copy_from_slice(&timestamp[..10]);
         SESSION.lock(|session| {
-        let session = session.as_mut().ok_or("Filesystem not mounted")?;
-        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
-        let Session { disk, fs, cwd, valid } = session;
-        let path = &path[..];
-        disk.check_writable(fs.start)?;
-        let inode = match fs.lookup(disk, *cwd, path, USER) {
-            Ok(inode) => inode,
-            Err(super::UNAVAILABLE) => {
-                let changes = super::mkdir_test::prepare_file(fs, disk, *cwd, path, USER)?;
-                if let Err(error) = disk.commit(fs.start, fs.start + fs.blocks * 8, &changes) {
-                    *valid = false;
-                    return Err(error);
-                }
-                fs.count += 1;
-                fs.lookup(disk, *cwd, path, USER)?
+            let session = session.as_mut().ok_or("Filesystem not mounted")?;
+            if !session.valid {
+                return Err("Filesystem requires reboot and recovery");
             }
-            Err(error) => return Err(error),
-        };
-        let mut contents = [0; super::write_file::MAX_FILE_SIZE];
-        let size = fs.read_file(disk, inode, USER, &mut contents)?;
-        let end = size.checked_add(timestamp.len() + 1 + entry.len()).ok_or("Activity log size overflow")?;
-        if end > contents.len() { return Err("Activity log full (6 KiB)"); }
-        contents[size..size + timestamp.len()].copy_from_slice(&timestamp);
-        contents[size + timestamp.len()] = b' ';
-        contents[size + timestamp.len() + 1..end].copy_from_slice(entry);
-        let transaction = super::write_file::prepare(fs, disk, *cwd, path, &contents[..end], USER)?;
-        if let Err(error) = disk.commit(fs.start, fs.start + fs.blocks * 8, &transaction.changes[..transaction.count]) {
-            *valid = false;
-            return Err(error);
-        }
-        Ok(())
+            let Session {
+                disk,
+                fs,
+                cwd,
+                valid,
+            } = session;
+            let path = &path[..];
+            disk.check_writable(fs.start)?;
+            let inode = match fs.lookup(disk, *cwd, path, USER) {
+                Ok(inode) => inode,
+                Err(super::UNAVAILABLE) => {
+                    let changes = super::mkdir_test::prepare_file(fs, disk, *cwd, path, USER)?;
+                    if let Err(error) = disk.commit(fs.start, fs.start + fs.blocks * 8, &changes) {
+                        *valid = false;
+                        return Err(error);
+                    }
+                    fs.count += 1;
+                    fs.lookup(disk, *cwd, path, USER)?
+                }
+                Err(error) => return Err(error),
+            };
+            let mut contents = [0; super::write_file::MAX_FILE_SIZE];
+            let size = fs.read_file(disk, inode, USER, &mut contents)?;
+            let end = size
+                .checked_add(timestamp.len() + 1 + entry.len())
+                .ok_or("Activity log size overflow")?;
+            if end > contents.len() {
+                return Err("Activity log full (6 KiB)");
+            }
+            contents[size..size + timestamp.len()].copy_from_slice(&timestamp);
+            contents[size + timestamp.len()] = b' ';
+            contents[size + timestamp.len() + 1..end].copy_from_slice(entry);
+            let transaction =
+                super::write_file::prepare(fs, disk, *cwd, path, &contents[..end], USER)?;
+            if let Err(error) = disk.commit(
+                fs.start,
+                fs.start + fs.blocks * 8,
+                &transaction.changes[..transaction.count],
+            ) {
+                *valid = false;
+                return Err(error);
+            }
+            Ok(())
         })
     })();
     match result {
@@ -133,8 +160,15 @@ pub fn log_agent_event(event: usize) -> usize {
 pub fn execute(operation: u64, path: &[u8]) -> usize {
     let result = SESSION.lock(|session| {
         let session = session.as_mut().ok_or("Filesystem not mounted")?;
-        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
-        let Session { disk, fs, cwd, valid } = session;
+        if !session.valid {
+            return Err("Filesystem requires reboot and recovery");
+        }
+        let Session {
+            disk,
+            fs,
+            cwd,
+            valid,
+        } = session;
         match operation {
             SYS_PWD => {
                 if !path.is_empty() {
@@ -174,7 +208,11 @@ pub fn execute(operation: u64, path: &[u8]) -> usize {
             }
             SYS_MKDIR | SYS_MKFILE => {
                 if path.is_empty() {
-                    return Err(if operation == SYS_MKDIR { "Usage: mkdir <path>" } else { "Usage: mkfile <path>" });
+                    return Err(if operation == SYS_MKDIR {
+                        "Usage: mkdir <path>"
+                    } else {
+                        "Usage: mkfile <path>"
+                    });
                 }
                 disk.check_writable(fs.start)?;
                 let changes = if operation == SYS_MKDIR {
@@ -191,33 +229,57 @@ pub fn execute(operation: u64, path: &[u8]) -> usize {
             }
             SYS_RM | SYS_RMDIR => {
                 if path.is_empty() {
-                    return Err(if operation == SYS_RM { "Usage: rm <path>" } else { "Usage: rmdir <path>" });
+                    return Err(if operation == SYS_RM {
+                        "Usage: rm <path>"
+                    } else {
+                        "Usage: rmdir <path>"
+                    });
                 }
                 disk.check_writable(fs.start)?;
-                let transaction = super::delete::prepare(fs, disk, *cwd, path, USER, operation == SYS_RMDIR)?;
-                if let Err(error) = disk.commit(fs.start, fs.start + fs.blocks * 8, &transaction.changes[..transaction.count]) {
+                let transaction =
+                    super::delete::prepare(fs, disk, *cwd, path, USER, operation == SYS_RMDIR)?;
+                if let Err(error) = disk.commit(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    &transaction.changes[..transaction.count],
+                ) {
                     *valid = false;
                     return Err(error);
                 }
                 Ok(())
             }
             SYS_WRITEFILE | SYS_APPEND => {
-                let separator = path.iter().position(|byte| *byte == b' ').ok_or("Usage: writefile|append <path> <text>")?;
+                let separator = path
+                    .iter()
+                    .position(|byte| *byte == b' ')
+                    .ok_or("Usage: writefile|append <path> <text>")?;
                 let name = &path[..separator];
                 let text = &path[separator + 1..];
-                if name.is_empty() || text.is_empty() { return Err("Usage: writefile|append <path> <text>"); }
+                if name.is_empty() || text.is_empty() {
+                    return Err("Usage: writefile|append <path> <text>");
+                }
                 disk.check_writable(fs.start)?;
                 let mut appended = [0; super::write_file::MAX_FILE_SIZE];
                 let content = if operation == SYS_APPEND {
                     let inode = fs.lookup(disk, *cwd, name, USER)?;
                     let size = fs.read_file(disk, inode, USER, &mut appended)?;
-                    let end = size.checked_add(text.len()).ok_or("File content too large")?;
-                    if end > appended.len() { return Err("File content exceeds 6 KiB limit"); }
+                    let end = size
+                        .checked_add(text.len())
+                        .ok_or("File content too large")?;
+                    if end > appended.len() {
+                        return Err("File content exceeds 6 KiB limit");
+                    }
                     appended[size..end].copy_from_slice(text);
                     &appended[..end]
-                } else { text };
+                } else {
+                    text
+                };
                 let transaction = super::write_file::prepare(fs, disk, *cwd, name, content, USER)?;
-                if let Err(error) = disk.commit(fs.start, fs.start + fs.blocks * 8, &transaction.changes[..transaction.count]) {
+                if let Err(error) = disk.commit(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    &transaction.changes[..transaction.count],
+                ) {
                     *valid = false;
                     return Err(error);
                 }

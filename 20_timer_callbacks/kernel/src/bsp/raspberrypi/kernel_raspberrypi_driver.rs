@@ -359,10 +359,7 @@ unsafe fn nvme_submit_admin(
     aarch64_cpu::asm::barrier::dsb(aarch64_cpu::asm::barrier::OSHST);
 
     *submission_tail = (*submission_tail + 1) & 1;
-    core::ptr::write_volatile(
-        (controller + 0x1000) as *mut u32,
-        *submission_tail as u32,
-    );
+    core::ptr::write_volatile((controller + 0x1000) as *mut u32, *submission_tail as u32);
     let deadline = crate::time::time_manager()
         .uptime()
         .checked_add(timeout)
@@ -459,7 +456,9 @@ impl crate::filesystem::SectorRead for NvmeSectorReader {
         lba: u64,
         data: &[u8; 512],
     ) -> Result<(), &'static str> {
-        let data_start = start.checked_add(88).ok_or("NVMe filesystem bounds overflow")?;
+        let data_start = start
+            .checked_add(88)
+            .ok_or("NVMe filesystem bounds overflow")?;
         if start >= end || end > self.sectors || lba < data_start || lba >= end {
             return Err("NVMe filesystem data write outside permitted region");
         }
@@ -520,9 +519,18 @@ impl crate::storage::BlockDevice for NvmeSectorReader {
         }
         unsafe {
             nvme_write_sector(
-                self.controller, self.submission, self.completion, self.sector_buffer,
-                self.sector_bus, self.doorbell_stride, self.timeout, lba, data,
-                self.command_id, &mut self.submission_tail, &mut self.completion_head,
+                self.controller,
+                self.submission,
+                self.completion,
+                self.sector_buffer,
+                self.sector_bus,
+                self.doorbell_stride,
+                self.timeout,
+                lba,
+                data,
+                self.command_id,
+                &mut self.submission_tail,
+                &mut self.completion_head,
                 &mut self.completion_phase,
             )?;
         }
@@ -558,7 +566,9 @@ pub struct NvmeDeviceSession<'a> {
 #[cfg(feature = "pi5_nvme_device_access")]
 impl NvmeDeviceSession<'_> {
     /// Number of 512-byte sectors reported by the last successful Identify.
-    pub fn sectors(&self) -> u64 { self.reader.sectors }
+    pub fn sectors(&self) -> u64 {
+        self.reader.sectors
+    }
 
     /// Initial device-reported namespace NGUID and EUI-64 for operator review.
     pub fn namespace_identifiers(&self) -> ([u8; 16], [u8; 8]) {
@@ -568,9 +578,13 @@ impl NvmeDeviceSession<'_> {
     /// Re-identify the controller and namespace, checking serial, identifiers and capacity.
     /// Device-reported identifiers are not authenticated.
     pub fn refresh_identity(&mut self) -> Result<([u8; 20], u32), &'static str> {
-        if self.failed { return Err("NVMe session is unusable after I/O failure"); }
+        if self.failed {
+            return Err("NVMe session is unusable after I/O failure");
+        }
         let result = unsafe { self.identify_device() };
-        if result.is_err() { self.failed = true; }
+        if result.is_err() {
+            self.failed = true;
+        }
         result
     }
 
@@ -579,10 +593,20 @@ impl NvmeDeviceSession<'_> {
             core::ptr::write_bytes(self.identify, 0, 4096);
             memory::dma::clean_invalidate_to_poc(self.identify, 4096)?;
             nvme_submit_admin(
-                self.reader.controller, self.admin_submission, self.admin_completion,
-                self.reader.doorbell_stride, self.reader.timeout, self.admin_command_id,
-                0x06, namespace, self.identify_bus, cns, 0,
-                &mut self.admin_tail, &mut self.admin_head, &mut self.admin_phase,
+                self.reader.controller,
+                self.admin_submission,
+                self.admin_completion,
+                self.reader.doorbell_stride,
+                self.reader.timeout,
+                self.admin_command_id,
+                0x06,
+                namespace,
+                self.identify_bus,
+                cns,
+                0,
+                &mut self.admin_tail,
+                &mut self.admin_head,
+                &mut self.admin_phase,
             )?;
             self.admin_command_id = self.admin_command_id.wrapping_add(1);
             memory::dma::invalidate_to_poc(self.identify, 4096)?;
@@ -590,7 +614,9 @@ impl NvmeDeviceSession<'_> {
             if namespace == 0 {
                 let serial = crate::storage::nvme_controller_identity::controller_serial(response)
                     .map_err(|_| "NVMe controller serial unavailable")?;
-                if serial != self.serial { return Err("NVMe controller identity changed"); }
+                if serial != self.serial {
+                    return Err("NVMe controller identity changed");
+                }
             } else {
                 let namespace = crate::storage::nvme_namespace::parse_namespace(response)
                     .map_err(|_| "NVMe namespace identity or geometry is invalid")?;
@@ -608,25 +634,37 @@ impl NvmeDeviceSession<'_> {
 
     /// Read one namespace sector.
     pub fn read_sector(&mut self, lba: u64, output: &mut [u8; 512]) -> Result<(), &'static str> {
-        if self.failed { return Err("NVMe session is unusable after I/O failure"); }
+        if self.failed {
+            return Err("NVMe session is unusable after I/O failure");
+        }
         let result = crate::storage::BlockDevice::read_sector(self.reader, lba, output);
-        if result.is_err() { self.failed = true; }
+        if result.is_err() {
+            self.failed = true;
+        }
         result
     }
 
     /// Write one namespace sector. The caller must authorize this destructive operation.
     pub fn write_sector(&mut self, lba: u64, data: &[u8; 512]) -> Result<(), &'static str> {
-        if self.failed { return Err("NVMe session is unusable after I/O failure"); }
+        if self.failed {
+            return Err("NVMe session is unusable after I/O failure");
+        }
         let result = crate::storage::BlockDevice::write_sector(self.reader, lba, data);
-        if result.is_err() { self.failed = true; }
+        if result.is_err() {
+            self.failed = true;
+        }
         result
     }
 
     /// Flush completed namespace writes.
     pub fn flush(&mut self) -> Result<(), &'static str> {
-        if self.failed { return Err("NVMe session is unusable after I/O failure"); }
+        if self.failed {
+            return Err("NVMe session is unusable after I/O failure");
+        }
         let result = crate::storage::BlockDevice::flush(self.reader);
-        if result.is_err() { self.failed = true; }
+        if result.is_err() {
+            self.failed = true;
+        }
         result
     }
 }
@@ -799,10 +837,7 @@ unsafe fn nvme_flush(
 ) -> Result<(), &'static str> {
     let command = submission.add(*submission_tail * 64);
     core::ptr::write_bytes(command, 0, 64);
-    core::ptr::write_volatile(
-        command as *mut u32,
-        u32::from(command_id) << 16,
-    );
+    core::ptr::write_volatile(command as *mut u32, u32::from(command_id) << 16);
     core::ptr::write_volatile((command as *mut u32).add(1), 1);
     memory::dma::clean_to_poc(command, 64)?;
     aarch64_cpu::asm::barrier::dsb(aarch64_cpu::asm::barrier::OSHST);
@@ -861,7 +896,10 @@ fn confirm_nvme_commands() -> bool {
     console.clear_rx();
     crate::info!("NVMe detected and DMA checks passed. Type READ NVME and press Enter within 15 seconds to permit Identify and read commands. This does not authorize writes.");
     console.flush();
-    let deadline = match crate::time::time_manager().uptime().checked_add(Duration::from_secs(15)) {
+    let deadline = match crate::time::time_manager()
+        .uptime()
+        .checked_add(Duration::from_secs(15))
+    {
         Some(deadline) => deadline,
         None => {
             crate::warn!("NVMe confirmation deadline overflow; commands remain disabled");
@@ -884,7 +922,8 @@ fn confirm_nvme_commands() -> bool {
                 }
                 matched = 0;
                 invalid = false;
-            } else if !invalid && matched < CONFIRMATION.len()
+            } else if !invalid
+                && matched < CONFIRMATION.len()
                 && character.is_ascii()
                 && character as u8 == CONFIRMATION[matched]
             {
@@ -911,8 +950,9 @@ unsafe fn identify_nvme(
     pci_host: usize,
     controller: usize,
     dma_window: Option<crate::device_tree::PcieDmaWindow>,
-    #[cfg(feature = "pi5_nvme_device_access")]
-    mut access: Option<&mut dyn FnMut(&mut NvmeDeviceSession<'_>) -> Result<(), &'static str>>,
+    #[cfg(feature = "pi5_nvme_device_access")] mut access: Option<
+        &mut dyn FnMut(&mut NvmeDeviceSession<'_>) -> Result<(), &'static str>,
+    >,
 ) -> Result<(), &'static str> {
     use crate::memory::{Address, Virtual};
 
@@ -932,7 +972,11 @@ unsafe fn identify_nvme(
         .checked_shl(((capability >> 32) & 0xf) as u32)
         .ok_or("NVMe doorbell stride overflow")?;
     let io_doorbell_end = 0x1000usize
-        .checked_add(3usize.checked_mul(doorbell_stride).ok_or("NVMe doorbell offset overflow")?)
+        .checked_add(
+            3usize
+                .checked_mul(doorbell_stride)
+                .ok_or("NVMe doorbell offset overflow")?,
+        )
         .and_then(|offset| offset.checked_add(4));
     if io_doorbell_end.map_or(true, |end| end > 0x1_0000) {
         return Err("NVMe doorbells exceed the safely mapped controller registers");
@@ -965,9 +1009,11 @@ unsafe fn identify_nvme(
     let io_completion_phys = physical(io_completion)?;
     #[cfg(feature = "pi5_nvme_read_sector")]
     let sector_phys = physical(sector_buffer)?;
-    let completion_expected = submission_phys.checked_add(4096)
+    let completion_expected = submission_phys
+        .checked_add(4096)
         .ok_or("NVMe DMA physical address overflow")?;
-    let identify_expected = submission_phys.checked_add(8192)
+    let identify_expected = submission_phys
+        .checked_add(8192)
         .ok_or("NVMe DMA physical address overflow")?;
     if submission_phys & 0xfff != 0
         || completion_phys != completion_expected
@@ -977,11 +1023,14 @@ unsafe fn identify_nvme(
     }
     #[cfg(feature = "pi5_nvme_read_sector")]
     {
-        let io_submission_expected = identify_phys.checked_add(4096)
+        let io_submission_expected = identify_phys
+            .checked_add(4096)
             .ok_or("NVMe DMA physical address overflow")?;
-        let io_completion_expected = identify_phys.checked_add(8192)
+        let io_completion_expected = identify_phys
+            .checked_add(8192)
             .ok_or("NVMe DMA physical address overflow")?;
-        let sector_expected = identify_phys.checked_add(12288)
+        let sector_expected = identify_phys
+            .checked_add(12288)
             .ok_or("NVMe DMA physical address overflow")?;
         if io_submission_phys != io_submission_expected
             || io_completion_phys != io_completion_expected
@@ -990,20 +1039,26 @@ unsafe fn identify_nvme(
             return Err("NVMe I/O DMA pages are not physically contiguous");
         }
     }
-    let submission_bus = window.translate(submission_phys, 4096)
+    let submission_bus = window
+        .translate(submission_phys, 4096)
         .ok_or("Submission queue is outside the PCIe DMA window")?;
-    let completion_bus = window.translate(completion_phys, 4096)
+    let completion_bus = window
+        .translate(completion_phys, 4096)
         .ok_or("Completion queue is outside the PCIe DMA window")?;
-    let identify_bus = window.translate(identify_phys, 4096)
+    let identify_bus = window
+        .translate(identify_phys, 4096)
         .ok_or("Identify buffer is outside the PCIe DMA window")?;
     #[cfg(feature = "pi5_nvme_read_sector")]
-    let io_submission_bus = window.translate(io_submission_phys, 4096)
+    let io_submission_bus = window
+        .translate(io_submission_phys, 4096)
         .ok_or("I/O submission queue is outside the PCIe DMA window")?;
     #[cfg(feature = "pi5_nvme_read_sector")]
-    let io_completion_bus = window.translate(io_completion_phys, 4096)
+    let io_completion_bus = window
+        .translate(io_completion_phys, 4096)
         .ok_or("I/O completion queue is outside the PCIe DMA window")?;
     #[cfg(feature = "pi5_nvme_read_sector")]
-    let sector_bus = window.translate(sector_phys, 4096)
+    let sector_bus = window
+        .translate(sector_phys, 4096)
         .ok_or("Sector buffer is outside the PCIe DMA window")?;
     if submission_bus & 0xfff != 0 || completion_bus & 0xfff != 0 || identify_bus & 0xfff != 0 {
         return Err("PCIe DMA bus addresses are not 4 KiB aligned");
@@ -1054,9 +1109,20 @@ unsafe fn identify_nvme(
         core::ptr::write_bytes(identify, 0, 4096);
         memory::dma::clean_invalidate_to_poc(identify, 4096)?;
         nvme_submit_admin(
-            controller, submission, completion, doorbell_stride, timeout,
-            1, 0x06, 0, identify_bus, 1, 0,
-            &mut submission_tail, &mut completion_head, &mut completion_phase,
+            controller,
+            submission,
+            completion,
+            doorbell_stride,
+            timeout,
+            1,
+            0x06,
+            0,
+            identify_bus,
+            1,
+            0,
+            &mut submission_tail,
+            &mut completion_head,
+            &mut completion_phase,
         )?;
         memory::dma::invalidate_to_poc(identify, 4096)?;
         crate::info!("NVMe Identify Controller completed");
@@ -1068,32 +1134,64 @@ unsafe fn identify_nvme(
         {
             match &controller_serial {
                 Ok(serial) => {
-                    let length = serial.iter().position(|&byte| byte == 0).unwrap_or(serial.len());
+                    let length = serial
+                        .iter()
+                        .position(|&byte| byte == 0)
+                        .unwrap_or(serial.len());
                     let serial = core::str::from_utf8(&serial[..length])
                         .map_err(|_| "NVMe controller serial is not ASCII")?;
                     crate::info!("NVMe namespace 1 controller serial: {}", serial);
                 }
-                Err(error) => crate::warn!("NVMe controller serial unavailable for installer use: {:?}", error),
+                Err(error) => crate::warn!(
+                    "NVMe controller serial unavailable for installer use: {:?}",
+                    error
+                ),
             }
         }
         core::ptr::write_bytes(identify, 0, 4096);
         memory::dma::clean_invalidate_to_poc(identify, 4096)?;
         nvme_submit_admin(
-            controller, submission, completion, doorbell_stride, timeout,
-            2, 0x06, 1, identify_bus, 0, 0,
-            &mut submission_tail, &mut completion_head, &mut completion_phase,
+            controller,
+            submission,
+            completion,
+            doorbell_stride,
+            timeout,
+            2,
+            0x06,
+            1,
+            identify_bus,
+            0,
+            0,
+            &mut submission_tail,
+            &mut completion_head,
+            &mut completion_phase,
         )?;
         memory::dma::invalidate_to_poc(identify, 4096)?;
         let namespace = crate::storage::nvme_namespace::parse_namespace(
             core::slice::from_raw_parts(identify, 4096),
-        ).map_err(|error| match error {
-            crate::storage::nvme_namespace::NamespaceError::InvalidLength => "Invalid Identify Namespace response length",
-            crate::storage::nvme_namespace::NamespaceError::Inactive => "NVMe namespace 1 is inactive",
-            crate::storage::nvme_namespace::NamespaceError::InvalidCapacity => "NVMe namespace 1 reports invalid capacity",
-            crate::storage::nvme_namespace::NamespaceError::InvalidFormat => "NVMe namespace 1 selects an invalid LBA format",
-            crate::storage::nvme_namespace::NamespaceError::UnsupportedBlockSize => "NVMe namespace 1 is not 512-byte block formatted",
-            crate::storage::nvme_namespace::NamespaceError::UnsupportedMetadata => "NVMe namespace 1 uses unsupported metadata",
-            crate::storage::nvme_namespace::NamespaceError::UnsupportedProtection => "NVMe namespace 1 uses unsupported protection information",
+        )
+        .map_err(|error| match error {
+            crate::storage::nvme_namespace::NamespaceError::InvalidLength => {
+                "Invalid Identify Namespace response length"
+            }
+            crate::storage::nvme_namespace::NamespaceError::Inactive => {
+                "NVMe namespace 1 is inactive"
+            }
+            crate::storage::nvme_namespace::NamespaceError::InvalidCapacity => {
+                "NVMe namespace 1 reports invalid capacity"
+            }
+            crate::storage::nvme_namespace::NamespaceError::InvalidFormat => {
+                "NVMe namespace 1 selects an invalid LBA format"
+            }
+            crate::storage::nvme_namespace::NamespaceError::UnsupportedBlockSize => {
+                "NVMe namespace 1 is not 512-byte block formatted"
+            }
+            crate::storage::nvme_namespace::NamespaceError::UnsupportedMetadata => {
+                "NVMe namespace 1 uses unsupported metadata"
+            }
+            crate::storage::nvme_namespace::NamespaceError::UnsupportedProtection => {
+                "NVMe namespace 1 uses unsupported protection information"
+            }
         })?;
         #[cfg(feature = "pi5_nvme_device_access")]
         let namespace_identifiers = if access.is_some() {
@@ -1108,14 +1206,36 @@ unsafe fn identify_nvme(
             let queue_size = (1 << 16) | 1;
             let submission_attributes = (1 << 16) | 1;
             nvme_submit_admin(
-                controller, submission, completion, doorbell_stride, timeout,
-                3, 0x05, 0, io_completion_bus, queue_size, 1,
-                &mut submission_tail, &mut completion_head, &mut completion_phase,
+                controller,
+                submission,
+                completion,
+                doorbell_stride,
+                timeout,
+                3,
+                0x05,
+                0,
+                io_completion_bus,
+                queue_size,
+                1,
+                &mut submission_tail,
+                &mut completion_head,
+                &mut completion_phase,
             )?;
             nvme_submit_admin(
-                controller, submission, completion, doorbell_stride, timeout,
-                4, 0x01, 0, io_submission_bus, queue_size, submission_attributes,
-                &mut submission_tail, &mut completion_head, &mut completion_phase,
+                controller,
+                submission,
+                completion,
+                doorbell_stride,
+                timeout,
+                4,
+                0x01,
+                0,
+                io_submission_bus,
+                queue_size,
+                submission_attributes,
+                &mut submission_tail,
+                &mut completion_head,
+                &mut completion_phase,
             )?;
             let mut reader = NvmeSectorReader {
                 controller,
@@ -1134,15 +1254,26 @@ unsafe fn identify_nvme(
             #[cfg(feature = "pi5_nvme_device_access")]
             if let Some(callback) = access.as_mut() {
                 let serial = controller_serial.map_err(|_| "NVMe controller serial unavailable")?;
-                let identifiers = namespace_identifiers.ok_or("NVMe namespace identifiers unavailable")?;
+                let identifiers =
+                    namespace_identifiers.ok_or("NVMe namespace identifiers unavailable")?;
                 let mut session = NvmeDeviceSession {
-                    reader: &mut reader, serial, namespace_identifiers: identifiers,
-                    admin_submission: submission, admin_completion: completion, identify, identify_bus,
-                    admin_tail: submission_tail, admin_head: completion_head,
-                    admin_phase: completion_phase, admin_command_id: 5, failed: false,
+                    reader: &mut reader,
+                    serial,
+                    namespace_identifiers: identifiers,
+                    admin_submission: submission,
+                    admin_completion: completion,
+                    identify,
+                    identify_bus,
+                    admin_tail: submission_tail,
+                    admin_head: completion_head,
+                    admin_phase: completion_phase,
+                    admin_command_id: 5,
+                    failed: false,
                 };
                 callback(&mut session)?;
-                if session.failed { return Err("NVMe session had an I/O failure"); }
+                if session.failed {
+                    return Err("NVMe session had an I/O failure");
+                }
                 return Ok(namespace.sectors);
             }
             let mut mbr = [0u8; 512];
@@ -1155,8 +1286,12 @@ unsafe fn identify_nvme(
             crate::info!("NVMe namespace 1 read-only partition probe: MBR signature valid: {}, GPT entries: {}",
                 mbr_signature, partitions.count);
             if let Some(partition) = partitions.first {
-                crate::info!("NVMe GPT entry {} spans LBAs {}..{}",
-                    partition.index, partition.first_lba, partition.last_lba);
+                crate::info!(
+                    "NVMe GPT entry {} spans LBAs {}..{}",
+                    partition.index,
+                    partition.first_lba,
+                    partition.last_lba
+                );
             }
             #[cfg(feature = "pi5_nvme_filesystem_probe")]
             {
@@ -1165,43 +1300,66 @@ unsafe fn identify_nvme(
                 filesystem.list(
                     &mut reader,
                     0,
-                    crate::filesystem::Identity { uid: 1000, gid: 1000 },
+                    crate::filesystem::Identity {
+                        uid: 1000,
+                        gid: 1000,
+                    },
                     |entry| crate::info!("  {:?}", entry),
                 )?;
-                let user = crate::filesystem::Identity { uid: 1000, gid: 1000 };
+                let user = crate::filesystem::Identity {
+                    uid: 1000,
+                    gid: 1000,
+                };
                 let inode = filesystem.lookup(&mut reader, 0, b"/etc/os-release", user)?;
                 let mut contents = [0u8; 256];
-                let count = filesystem.read_file_at(
-                    &mut reader, inode, user, 0, &mut contents,
-                )?;
-                crate::info!("NVMe /etc/os-release prefix ({} bytes): {:?}",
-                    count, &contents[..count]);
+                let count = filesystem.read_file_at(&mut reader, inode, user, 0, &mut contents)?;
+                crate::info!(
+                    "NVMe /etc/os-release prefix ({} bytes): {:?}",
+                    count,
+                    &contents[..count]
+                );
                 #[cfg(feature = "pi5_nvme_model_probe")]
                 {
                     let mut source = crate::filesystem::model_source::FileModelSource::open(
-                        &filesystem, &mut reader, 0, b"/home/usera/model.gguf", user,
+                        &filesystem,
+                        &mut reader,
+                        0,
+                        b"/home/usera/model.gguf",
+                        user,
                     )?;
                     let metadata = model_format::inspect(&mut source).map_err(|error| {
                         crate::warn!("NVMe GGUF metadata inspection failed: {:?}", error);
                         "Model metadata inspection failed"
                     })?;
-                    crate::info!("NVMe GGUF metadata: name={:?}, architecture={:?}, tensors={}, entries={}",
-                        metadata.name(), metadata.architecture(), metadata.tensor_count, metadata.metadata_count);
+                    crate::info!(
+                        "NVMe GGUF metadata: name={:?}, architecture={:?}, tensors={}, entries={}",
+                        metadata.name(),
+                        metadata.architecture(),
+                        metadata.tensor_count,
+                        metadata.metadata_count
+                    );
                     let tensor_data_offset = model_format::inspect_tensors(
-                        &mut source, &metadata, |_| {},
-                    ).map_err(|error| {
+                        &mut source,
+                        &metadata,
+                        |_| {},
+                    )
+                    .map_err(|error| {
                         crate::warn!("NVMe GGUF tensor directory inspection failed: {:?}", error);
                         "Model tensor directory inspection failed"
                     })?;
                     if tensor_data_offset > model_compute::ModelSource::len(&source) {
                         return Err("Model tensor data offset exceeds file length");
                     }
-                    crate::info!("NVMe GGUF tensor directory parsed; tensor data starts at byte {}",
-                        tensor_data_offset);
+                    crate::info!(
+                        "NVMe GGUF tensor directory parsed; tensor data starts at byte {}",
+                        tensor_data_offset
+                    );
                     crate::info!("Tensor sizes, weights, overlap and model compatibility have not been validated; no inference performed");
                 }
-                crate::info!("NVMe RustyPi5FS read-only probe complete; namespace sectors: {}",
-                    namespace.sectors);
+                crate::info!(
+                    "NVMe RustyPi5FS read-only probe complete; namespace sectors: {}",
+                    namespace.sectors
+                );
             }
         }
         Ok(namespace.sectors)
@@ -1214,14 +1372,20 @@ unsafe fn identify_nvme(
         core::ptr::write_volatile((pci_host + 0x8004) as *mut u16, pci_command as u16);
         aarch64_cpu::asm::barrier::dsb(aarch64_cpu::asm::barrier::SY);
         if let Err(operation_error) = operation {
-            crate::warn!("NVMe operation also failed before shutdown: {}", operation_error);
+            crate::warn!(
+                "NVMe operation also failed before shutdown: {}",
+                operation_error
+            );
         }
         return Err(error);
     }
     core::ptr::write_volatile((pci_host + 0x8004) as *mut u16, pci_command as u16);
     aarch64_cpu::asm::barrier::dsb(aarch64_cpu::asm::barrier::SY);
     let sectors = operation?;
-    crate::info!("NVMe namespace 1: {} 512-byte sectors identified; controller stopped", sectors);
+    crate::info!(
+        "NVMe namespace 1: {} 512-byte sectors identified; controller stopped",
+        sectors
+    );
     Ok(())
 }
 
@@ -1229,8 +1393,8 @@ unsafe fn identify_nvme(
 ///
 /// This does not initialize the host. It issues no NVMe commands unless the
 /// `pi5_nvme_identify` feature is enabled; `pi5_nvme_read_sector` additionally
-/// reads namespace 1 LBA 0 and validates the primary GPT. It writes the host's configuration-space selector,
-/// reads PCI configuration and walks the assigned
+/// reads namespace 1 LBA 0 and validates the primary GPT. It writes the host's configuration-space
+/// selector, reads PCI configuration and walks the assigned
 /// bus tree. NVMe registers are read only for a directly attached endpoint;
 /// downstream BAR routing is not validated.
 ///
@@ -1248,7 +1412,11 @@ unsafe fn identify_nvme(
 pub unsafe fn probe_firmware_pcie(
     dma_window: Option<crate::device_tree::PcieDmaWindow>,
 ) -> Result<(), &'static str> {
-    probe_firmware_pcie_inner(dma_window, #[cfg(feature = "pi5_nvme_device_access")] None)
+    probe_firmware_pcie_inner(
+        dma_window,
+        #[cfg(feature = "pi5_nvme_device_access")]
+        None,
+    )
 }
 
 /// Run a scoped operation on the firmware-configured NVMe namespace 1.
@@ -1277,8 +1445,9 @@ pub unsafe fn with_nvme_namespace(
 #[cfg(all(feature = "bsp_rpi5", feature = "pi5_pcie_probe"))]
 unsafe fn probe_firmware_pcie_inner(
     dma_window: Option<crate::device_tree::PcieDmaWindow>,
-    #[cfg(feature = "pi5_nvme_device_access")]
-    access: Option<&mut dyn FnMut(&mut NvmeDeviceSession<'_>) -> Result<(), &'static str>>,
+    #[cfg(feature = "pi5_nvme_device_access")] access: Option<
+        &mut dyn FnMut(&mut NvmeDeviceSession<'_>) -> Result<(), &'static str>,
+    >,
 ) -> Result<(), &'static str> {
     use crate::memory::{Address, Physical};
     use aarch64_cpu::asm::barrier;
@@ -1292,8 +1461,12 @@ unsafe fn probe_firmware_pcie_inner(
 
     crate::warn!("Pi 5 PCIe diagnostic assumes firmware configured and quiesced the external host");
     if let Some(window) = dma_window {
-        crate::info!("Pi 5 PCIe1 DMA range: PCI {:#018x} -> physical {:#018x}, size {:#x}",
-            window.bus_start, window.physical_start, window.size);
+        crate::info!(
+            "Pi 5 PCIe1 DMA range: PCI {:#018x} -> physical {:#018x}, size {:#x}",
+            window.bus_start,
+            window.physical_start,
+            window.size
+        );
     } else {
         crate::warn!("Pi 5 PCIe1 DMA range is not validated from the live firmware DTB");
     }
@@ -1356,8 +1529,15 @@ unsafe fn probe_firmware_pcie_inner(
                 if class == 0xff_ffff {
                     continue;
                 }
-                crate::info!("Pi 5 PCIe {:02x}:{:02x}.{} vendor {:04x} device {:04x} class {:06x}",
-                    bus, slot, function, identity & 0xffff, identity >> 16, class);
+                crate::info!(
+                    "Pi 5 PCIe {:02x}:{:02x}.{} vendor {:04x} device {:04x} class {:06x}",
+                    bus,
+                    slot,
+                    function,
+                    identity & 0xffff,
+                    identity >> 16,
+                    class
+                );
                 if class == 0x010802 {
                     #[cfg(feature = "pi5_nvme_device_access")]
                     if access.is_some() && nvme_endpoint.is_some() {
@@ -1391,12 +1571,19 @@ unsafe fn probe_firmware_pcie_inner(
     let (nvme_bus, nvme_slot, nvme_function) =
         nvme_endpoint.ok_or("no firmware-enumerated NVMe endpoint was found")?;
     if nvme_bus != secondary {
-        return Err("NVMe endpoint is behind a bridge; downstream BAR routing is not yet validated");
+        return Err(
+            "NVMe endpoint is behind a bridge; downstream BAR routing is not yet validated",
+        );
     }
     let selector = (nvme_bus << 20) | (nvme_slot << 15) | (nvme_function << 12);
     core::ptr::write_volatile((base + 0x9000) as *mut u32, selector);
     barrier::dsb(barrier::SY);
-    crate::info!("Pi 5 PCIe: selected NVMe controller {:02x}:{:02x}.{}", nvme_bus, nvme_slot, nvme_function);
+    crate::info!(
+        "Pi 5 PCIe: selected NVMe controller {:02x}:{:02x}.{}",
+        nvme_bus,
+        nvme_slot,
+        nvme_function
+    );
 
     let endpoint_header = read(0x800c);
     if (endpoint_header >> 16) & 0x7f != 0 {
@@ -1426,7 +1613,9 @@ unsafe fn probe_firmware_pcie_inner(
         return Err("NVMe BAR0 is outside the 32-bit PCI window");
     }
     let bar = u64::from(bar_low & !0xf);
-    let bar_end = bar.checked_add(0x1_0000).ok_or("NVMe BAR address overflow")?;
+    let bar_end = bar
+        .checked_add(0x1_0000)
+        .ok_or("NVMe BAR address overflow")?;
     if bar == 0 || bar_end > 0x1_0000_0000 {
         return Err("NVMe BAR0 is unassigned or outside the reference PCI window");
     }
@@ -1441,13 +1630,19 @@ unsafe fn probe_firmware_pcie_inner(
     for index in 0..4 {
         let base_limit = read(0x4070 + index * 4);
         let cpu_start = ((u64::from(read(0x4080 + index * 8) & 0xff) << 12)
-            | u64::from((base_limit >> 4) & 0xfff)) << 20;
+            | u64::from((base_limit >> 4) & 0xfff))
+            << 20;
         let cpu_end = (((u64::from(read(0x4084 + index * 8) & 0xff) << 12)
-            | u64::from((base_limit >> 20) & 0xfff)) + 1) << 20;
-        let pci_start = (u64::from(read(0x4010 + index * 8)) << 32)
-            | u64::from(read(0x400c + index * 8));
-        if cpu_start < 0x1b_0000_0000 || cpu_end > 0x1c_0000_0000
-            || cpu_start >= cpu_end || pci_start > bar {
+            | u64::from((base_limit >> 20) & 0xfff))
+            + 1)
+            << 20;
+        let pci_start =
+            (u64::from(read(0x4010 + index * 8)) << 32) | u64::from(read(0x400c + index * 8));
+        if cpu_start < 0x1b_0000_0000
+            || cpu_end > 0x1c_0000_0000
+            || cpu_start >= cpu_end
+            || pci_start > bar
+        {
             continue;
         }
         let translated = match cpu_start.checked_add(bar - pci_start) {
@@ -1455,7 +1650,10 @@ unsafe fn probe_firmware_pcie_inner(
             None => continue,
         };
         if translated != 0x1b_0000_0000 + bar
-            || translated.checked_add(0x1_0000).map_or(true, |end| end > cpu_end) {
+            || translated
+                .checked_add(0x1_0000)
+                .map_or(true, |end| end > cpu_end)
+        {
             continue;
         }
         if physical.replace(translated).is_some() {
@@ -1464,7 +1662,8 @@ unsafe fn probe_firmware_pcie_inner(
     }
     let physical = physical.ok_or("no compatible host window covers NVMe BAR0")?;
     let descriptor = MMIODescriptor::new(Address::<Physical>::new(physical as usize), 0x1_0000);
-    let nvme = memory::mmu::kernel_map_mmio("Pi 5 NVMe controller registers", &descriptor)?.as_usize();
+    let nvme =
+        memory::mmu::kernel_map_mmio("Pi 5 NVMe controller registers", &descriptor)?.as_usize();
     let nvme_read = |offset: usize| core::ptr::read_volatile((nvme + offset) as *const u32);
     let status = read(0x4068);
     if status == u32::MAX || status & 0x30 != 0x30 {
@@ -1474,19 +1673,39 @@ unsafe fn probe_firmware_pcie_inner(
     let version = nvme_read(8);
     let config = nvme_read(0x14);
     let controller_status = nvme_read(0x1c);
-    if capability == u64::MAX || version == 0 || version == u32::MAX
-        || config == u32::MAX || controller_status == u32::MAX {
+    if capability == u64::MAX
+        || version == 0
+        || version == u32::MAX
+        || config == u32::MAX
+        || controller_status == u32::MAX
+    {
         return Err("NVMe registers returned invalid data");
     }
-    crate::info!("NVMe version {}.{}.{}; CAP {:#018x}; CC {:#010x}; CSTS {:#010x}",
-        version >> 16, (version >> 8) & 0xff, version & 0xff,
-        capability, config, controller_status);
-    crate::info!("NVMe maximum queue entries {}; page-size exponents {}..{}; doorbell stride {}",
-        (capability & 0xffff) + 1, (capability >> 48) & 0xf,
-        (capability >> 52) & 0xf, 4u64 << ((capability >> 32) & 0xf));
+    crate::info!(
+        "NVMe version {}.{}.{}; CAP {:#018x}; CC {:#010x}; CSTS {:#010x}",
+        version >> 16,
+        (version >> 8) & 0xff,
+        version & 0xff,
+        capability,
+        config,
+        controller_status
+    );
+    crate::info!(
+        "NVMe maximum queue entries {}; page-size exponents {}..{}; doorbell stride {}",
+        (capability & 0xffff) + 1,
+        (capability >> 48) & 0xf,
+        (capability >> 52) & 0xf,
+        4u64 << ((capability >> 32) & 0xf)
+    );
     #[cfg(feature = "pi5_nvme_identify")]
     identify_nvme(
-        capability, config, controller_status, command, base, nvme, dma_window,
+        capability,
+        config,
+        controller_status,
+        command,
+        base,
+        nvme,
+        dma_window,
         #[cfg(feature = "pi5_nvme_device_access")]
         access,
     )?;

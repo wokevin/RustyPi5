@@ -297,7 +297,9 @@ impl PL011UartInner {
         #[cfg(feature = "bsp_rpi5")]
         let (integer, fractional) = (5, 0);
         self.registers.IBRD.write(IBRD::BAUD_DIVINT.val(integer));
-        self.registers.FBRD.write(FBRD::BAUD_DIVFRAC.val(fractional));
+        self.registers
+            .FBRD
+            .write(FBRD::BAUD_DIVFRAC.val(fractional));
         self.registers
             .LCR_H
             .write(LCR_H::WLEN::EightBit + LCR_H::FEN::FifosEnabled);
@@ -354,7 +356,9 @@ impl PL011UartInner {
             }
         }
         let data = self.registers.DR.get();
-        if data & 0x0f00 != 0 { self.rx_error = true; }
+        if data & 0x0f00 != 0 {
+            self.rx_error = true;
+        }
         let mut character = data as u8 as char;
         if character == '\r' {
             character = '\n';

@@ -21,7 +21,11 @@ impl<'a> BlockAllocator<'a> {
         if blocks == 0 || first_data > blocks || (blocks as u64 + 7) / 8 > bitmap.len() as u64 {
             return Err("Invalid allocation bitmap bounds");
         }
-        let allocator = Self { bitmap, blocks, first_data };
+        let allocator = Self {
+            bitmap,
+            blocks,
+            first_data,
+        };
         if (0..first_data).any(|block| !allocator.allocated(block)) {
             return Err("Reserved block is unallocated");
         }

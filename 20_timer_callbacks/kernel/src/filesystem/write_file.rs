@@ -31,7 +31,13 @@ pub(crate) fn prepare(
     }
     let inode = fs.lookup(disk, cwd, path, user)?;
     let node = fs.authorized_node(disk, inode, user)?;
-    let shift = if node.uid == user.uid { 6 } else if node.gid == user.gid { 3 } else { 0 };
+    let shift = if node.uid == user.uid {
+        6
+    } else if node.gid == user.gid {
+        3
+    } else {
+        0
+    };
     if node.directory || (node.mode >> shift) & 2 == 0 {
         return Err(UNAVAILABLE);
     }
@@ -43,9 +49,13 @@ pub(crate) fn prepare(
     let mut first = 11u64;
     let mut last = fs.blocks;
     for index in 1..fs.count {
-        if index == inode { continue; }
+        if index == inode {
+            continue;
+        }
         let other = fs.node(disk, index)?;
-        if other.directory || other.size == 0 { continue; }
+        if other.directory || other.size == 0 {
+            continue;
+        }
         let blocks = (other.size + 4095) / 4096;
         if index < inode {
             first = core::cmp::max(first, other.first + blocks);
@@ -69,15 +79,21 @@ pub(crate) fn prepare(
         }
         let bit = candidate % 4096;
         if bitmap[(bit / 8) as usize] & (1 << (bit % 8)) == 0 {
-            if run == 0 { block = Some(candidate); }
+            if run == 0 {
+                block = Some(candidate);
+            }
             run += 1;
-            if run == needed { break; }
+            if run == needed {
+                break;
+            }
         } else {
             run = 0;
             block = None;
         }
     }
-    let block = block.filter(|_| run == needed).ok_or("No contiguous free blocks in inode extent order")?;
+    let block = block
+        .filter(|_| run == needed)
+        .ok_or("No contiguous free blocks in inode extent order")?;
     for allocated in block..block + needed {
         let lba = fs.start + 16 + allocated / 4096;
         let slot = if bitmap_count > 0 && bitmap_lbas[0] == lba {
@@ -85,7 +101,9 @@ pub(crate) fn prepare(
         } else if bitmap_count > 1 && bitmap_lbas[1] == lba {
             1
         } else {
-            if bitmap_count == bitmaps.len() { return Err("Too many allocation bitmap sectors"); }
+            if bitmap_count == bitmaps.len() {
+                return Err("Too many allocation bitmap sectors");
+            }
             let slot = bitmap_count;
             bitmap_lbas[slot] = lba;
             disk.read_sector(lba, &mut bitmaps[slot])?;
@@ -104,14 +122,28 @@ pub(crate) fn prepare(
             let end = core::cmp::min(offset + 512, content.len());
             data[..end - offset].copy_from_slice(&content[offset..end]);
         }
-        disk.write_data_sector(fs.start, fs.start + fs.blocks * 8, start_sector + sector_index, &data)?;
+        disk.write_data_sector(
+            fs.start,
+            fs.start + fs.blocks * 8,
+            start_sector + sector_index,
+            &data,
+        )?;
     }
     disk.flush_data()?;
 
     let mut changes = [
-        Change { sector: fs.start + 24 + inode as u64 / 4, data: [0; 512] },
-        Change { sector: 0, data: [0; 512] },
-        Change { sector: 0, data: [0; 512] },
+        Change {
+            sector: fs.start + 24 + inode as u64 / 4,
+            data: [0; 512],
+        },
+        Change {
+            sector: 0,
+            data: [0; 512],
+        },
+        Change {
+            sector: 0,
+            data: [0; 512],
+        },
     ];
     disk.read_sector(changes[0].sector, &mut changes[0].data)?;
     let offset = inode as usize % 4 * 128;
@@ -121,7 +153,13 @@ pub(crate) fn prepare(
     let checksum = !crc_update(!0, &record[..124]);
     record[124..128].copy_from_slice(&checksum.to_le_bytes());
     for index in 0..bitmap_count {
-        changes[index + 1] = Change { sector: bitmap_lbas[index], data: bitmaps[index] };
+        changes[index + 1] = Change {
+            sector: bitmap_lbas[index],
+            data: bitmaps[index],
+        };
     }
-    Ok(Transaction { changes, count: bitmap_count + 1 })
+    Ok(Transaction {
+        changes,
+        count: bitmap_count + 1,
+    })
 }

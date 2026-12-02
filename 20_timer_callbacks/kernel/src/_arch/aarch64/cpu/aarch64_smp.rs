@@ -97,7 +97,12 @@ unsafe impl Sync for SpinTableRelease {}
 /// - Caller must ensure `entry_point` and `context_id` are meaningful to the code that will run on
 ///   the released core.
 #[inline(always)]
-unsafe fn psci_cpu_on(conduit: PsciConduit, target_cpu: u64, entry_point: u64, context_id: u64) -> i64 {
+unsafe fn psci_cpu_on(
+    conduit: PsciConduit,
+    target_cpu: u64,
+    entry_point: u64,
+    context_id: u64,
+) -> i64 {
     let function_id: u64 = PSCI_CPU_ON_64;
     let result: i64;
 

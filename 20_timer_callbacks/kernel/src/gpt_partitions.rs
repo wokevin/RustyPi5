@@ -61,35 +61,49 @@ pub fn inspect(disk: &mut impl SectorRead, selector: Selector) -> Result<Matches
         || u64_at(&sector, 24) != 1
         || u64_at(&sector, 32) != disk.sectors().checked_sub(1).ok_or("Disk too small")?
         || u32_at(&sector, 80) != 128
-        || u32_at(&sector, 84) != 128 {
+        || u32_at(&sector, 84) != 128
+    {
         return Err("Unsupported GPT layout");
     }
     let expected = u32_at(&sector, 16);
     sector[16..20].fill(0);
-    if !crc_update(!0, &sector[..92]) != expected { return Err("GPT header checksum mismatch"); }
+    if !crc_update(!0, &sector[..92]) != expected {
+        return Err("GPT header checksum mismatch");
+    }
     let table = u64_at(&sector, 72);
     let first_usable = u64_at(&sector, 40);
     let last_usable = u64_at(&sector, 48);
-    if table < 2 || table.checked_add(32).map_or(true, |end| end > first_usable)
-        || last_usable >= disk.sectors() - 1 || first_usable > last_usable {
+    if table < 2
+        || table.checked_add(32).map_or(true, |end| end > first_usable)
+        || last_usable >= disk.sectors() - 1
+        || first_usable > last_usable
+    {
         return Err("Invalid GPT bounds");
     }
     let table_crc = u32_at(&sector, 88);
     let mut state = !0;
     let mut ranges = [(0u64, 0u64); 128];
     let mut range_count = 0;
-    let mut result = Matches { count: 0, first: None };
+    let mut result = Matches {
+        count: 0,
+        first: None,
+    };
     for index in 0..32 {
         disk.read_sector(table + index, &mut sector)?;
         state = crc_update(state, &sector);
         for (slot, entry) in sector.chunks_exact(128).enumerate() {
-            if entry[..16].iter().all(|byte| *byte == 0) { continue; }
+            if entry[..16].iter().all(|byte| *byte == 0) {
+                continue;
+            }
             let start = u64_at(entry, 32);
             let end = u64_at(entry, 40);
             if start < first_usable || start > end || end > last_usable {
                 return Err("Invalid GPT partition bounds");
             }
-            if ranges[..range_count].iter().any(|&(first, last)| start <= last && first <= end) {
+            if ranges[..range_count]
+                .iter()
+                .any(|&(first, last)| start <= last && first <= end)
+            {
                 return Err("Overlapping GPT partitions");
             }
             ranges[range_count] = (start, end);
@@ -103,8 +117,12 @@ pub fn inspect(disk: &mut impl SectorRead, selector: Selector) -> Result<Matches
                 result.count += 1;
                 if result.first.is_none() {
                     let mut item = Partition {
-                        index: entry_index, type_guid: [0; 16], unique_guid: [0; 16],
-                        first_lba: start, last_lba: end, name: [0; 36],
+                        index: entry_index,
+                        type_guid: [0; 16],
+                        unique_guid: [0; 16],
+                        first_lba: start,
+                        last_lba: end,
+                        name: [0; 36],
                     };
                     item.type_guid.copy_from_slice(&entry[..16]);
                     item.unique_guid.copy_from_slice(&entry[16..32]);
@@ -116,6 +134,8 @@ pub fn inspect(disk: &mut impl SectorRead, selector: Selector) -> Result<Matches
             }
         }
     }
-    if !state != table_crc { return Err("GPT partition checksum mismatch"); }
+    if !state != table_crc {
+        return Err("GPT partition checksum mismatch");
+    }
     Ok(result)
 }

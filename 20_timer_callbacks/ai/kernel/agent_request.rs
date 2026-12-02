@@ -13,7 +13,10 @@ pub struct Request {
 impl Request {
     /// Construct an empty request.
     pub const fn new() -> Self {
-        Self { bytes: [0; CAPACITY], length: 0 }
+        Self {
+            bytes: [0; CAPACITY],
+            length: 0,
+        }
     }
 
     /// Discard the request logically; this does not securely erase memory.
@@ -36,7 +39,9 @@ impl Request {
     #[link_section = ".user_text"]
     pub unsafe fn append(&mut self, line: *const u8, length: usize) -> bool {
         let remaining = CAPACITY - self.length;
-        if length > remaining || remaining - length < 2 { return false; }
+        if length > remaining || remaining - length < 2 {
+            return false;
+        }
         let target = self.bytes.as_mut_ptr().add(self.length);
         let mut index = 0;
         while index < length {

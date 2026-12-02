@@ -5,17 +5,17 @@
 //! clock before calling this service. The current placeholder `uptime()` is not sufficient.
 //! Policy is chosen at construction by trusted kernel code, never by a user syscall.
 
-#[path = "network/stack.rs"]
-pub mod stack;
+#[cfg(feature = "bsp_qemu_x86")]
+#[path = "network/clock.rs"]
+mod clock;
 #[cfg(target_arch = "x86_64")]
 #[path = "network/e1000.rs"]
 pub mod e1000;
 #[cfg(feature = "bsp_qemu_x86")]
-#[path = "network/clock.rs"]
-mod clock;
-#[cfg(feature = "bsp_qemu_x86")]
 #[path = "network/mailbox.rs"]
 pub mod mailbox;
+#[path = "network/stack.rs"]
+pub mod stack;
 #[cfg(feature = "bsp_qemu_x86")]
 use mailbox as user;
 
@@ -35,15 +35,29 @@ pub trait Link {
 
 #[cfg(target_arch = "x86_64")]
 impl Link for e1000::Device {
-    fn mac(&self) -> [u8; 6] { self.mac }
-    fn link_up(&self) -> bool { self.link_up() }
-    fn send(&mut self, frame: &[u8]) -> Result<(), &'static str> { self.send(frame) }
-    fn receive(&mut self, output: &mut [u8; MAX_FRAME]) -> Option<usize> { self.receive(output) }
+    fn mac(&self) -> [u8; 6] {
+        self.mac
+    }
+    fn link_up(&self) -> bool {
+        self.link_up()
+    }
+    fn send(&mut self, frame: &[u8]) -> Result<(), &'static str> {
+        self.send(frame)
+    }
+    fn receive(&mut self, output: &mut [u8; MAX_FRAME]) -> Option<usize> {
+        self.receive(output)
+    }
 }
 
 /// State of the one outstanding exchange; terminal states require a reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status { Idle, Waiting, Reply, TimedOut, Failed }
+pub enum Status {
+    Idle,
+    Waiting,
+    Reply,
+    TimedOut,
+    Failed,
+}
 
 /// One bounded exchange at a time; the owner can reset it for later requests.
 /// Dropping the owner shuts down its NIC. IRQ handlers must only schedule polling.
@@ -62,18 +76,32 @@ impl<L: Link> Network<L> {
     /// Take ownership of a link with trusted policy and an initial probe nonce.
     pub fn new(link: L, nonce: u64, policy: Policy) -> Self {
         let stack = Stack::new(link.mac(), nonce, policy);
-        Self { link, stack, status: Status::Idle, started: 0, last_time: 0,
-            last_send: 0, input: [0; MAX_FRAME], output: [0; MAX_FRAME] }
+        Self {
+            link,
+            stack,
+            status: Status::Idle,
+            started: 0,
+            last_time: 0,
+            last_send: 0,
+            input: [0; MAX_FRAME],
+            output: [0; MAX_FRAME],
+        }
     }
 
     /// Return the current exchange state without polling the link.
-    pub fn status(&self) -> Status { self.status }
+    pub fn status(&self) -> Status {
+        self.status
+    }
     /// Return cumulative received and dropped frame counts, respectively.
-    pub fn counters(&self) -> (u64, u64) { (self.stack.received, self.stack.dropped) }
+    pub fn counters(&self) -> (u64, u64) {
+        (self.stack.received, self.stack.dropped)
+    }
 
     /// Prepare a nonempty payload for another exchange when no request is active.
     pub fn reset(&mut self, payload: &[u8]) -> Result<(), &'static str> {
-        if self.status == Status::Waiting { return Err("Network request is busy"); }
+        if self.status == Status::Waiting {
+            return Err("Network request is busy");
+        }
         self.stack.cancel();
         self.stack.set_payload(payload)?;
         self.status = Status::Idle;
@@ -84,8 +112,12 @@ impl<L: Link> Network<L> {
     ///
     /// Link or transmit failure changes the state to `Failed`.
     pub fn start(&mut self, now_ms: u64) -> Result<(), &'static str> {
-        if self.status != Status::Idle { return Err("Network probe already started"); }
-        if !self.link.link_up() { return self.fail("Network link is down"); }
+        if self.status != Status::Idle {
+            return Err("Network probe already started");
+        }
+        if !self.link.link_up() {
+            return self.fail("Network link is down");
+        }
         self.started = now_ms;
         self.last_time = now_ms;
         self.last_send = now_ms;
@@ -97,15 +129,21 @@ impl<L: Link> Network<L> {
     /// Call repeatedly with elapsed monotonic time, including when no packet interrupts arrive.
     /// Retries occur at one-second intervals and the exchange times out after five seconds.
     pub fn poll(&mut self, now_ms: u64) -> Result<Status, &'static str> {
-        if self.status != Status::Waiting { return Ok(self.status); }
-        if now_ms < self.last_time { return self.fail("Network clock moved backwards"); }
+        if self.status != Status::Waiting {
+            return Ok(self.status);
+        }
+        if now_ms < self.last_time {
+            return self.fail("Network clock moved backwards");
+        }
         self.last_time = now_ms;
         if now_ms - self.started >= 5000 {
             self.stack.cancel();
             self.status = Status::TimedOut;
             return Ok(self.status);
         }
-        if !self.link.link_up() { return self.fail("Network link went down"); }
+        if !self.link.link_up() {
+            return self.fail("Network link went down");
+        }
         for _ in 0..16 {
             let length = match self.link.receive(&mut self.input) {
                 Some(length) if length <= MAX_FRAME => length,
@@ -118,8 +156,11 @@ impl<L: Link> Network<L> {
                         return self.fail(message);
                     }
                 }
-                Event::Reply => { self.status = Status::Reply; return Ok(self.status); }
-                Event::Drop(_) | Event::None => {},
+                Event::Reply => {
+                    self.status = Status::Reply;
+                    return Ok(self.status);
+                }
+                Event::Drop(_) | Event::None => {}
             }
         }
         if now_ms - self.last_send >= 1000 {
@@ -131,14 +172,18 @@ impl<L: Link> Network<L> {
 
     /// Drain unsolicited frames while idle so stale traffic cannot fill the RX ring.
     pub fn drain_idle(&mut self) -> Result<(), &'static str> {
-        if self.status == Status::Waiting { return Err("Network request is active"); }
+        if self.status == Status::Waiting {
+            return Err("Network request is active");
+        }
         for _ in 0..16 {
             let length = match self.link.receive(&mut self.input) {
                 Some(length) if length <= MAX_FRAME => length,
                 Some(_) => return self.fail("Network device returned an invalid frame length"),
                 None => break,
             };
-            if let Event::Transmit(length) = self.stack.receive(&self.input[..length], &mut self.output) {
+            if let Event::Transmit(length) =
+                self.stack.receive(&self.input[..length], &mut self.output)
+            {
                 if let Err(message) = self.link.send(&self.output[..length]) {
                     return self.fail(message);
                 }
@@ -196,20 +241,33 @@ pub struct Runtime {
 pub fn initialize() -> Result<Option<Runtime>, &'static str> {
     if crate::bsp::cpu::current_core_id().raw() != 0
         || !crate::exception::asynchronous::is_local_irq_masked()
-    { return Err("Network initialization requires masked CPU 0"); }
+    {
+        return Err("Network initialization requires masked CPU 0");
+    }
     if !unsafe { e1000::present() } {
         crate::info!("Networking disabled: no NIC attached");
         return Ok(None);
     }
     let (clock, timer_ticks) = clock::Clock::calibrate()?;
     let device = unsafe { e1000::Device::init(crate::bsp::user::map_device_mmio)? };
-    crate::info!("E1000 ready: MAC {:02x?}; kernel-only DMA; PIT-calibrated polling", device.mac);
-    let policy = Policy { udp: Some(stack::UdpRule {
-        peer: stack::GATEWAY_IP, peer_port: stack::PEER_PORT, local_port: stack::LOCAL_PORT,
-    }) };
+    crate::info!(
+        "E1000 ready: MAC {:02x?}; kernel-only DMA; PIT-calibrated polling",
+        device.mac
+    );
+    let policy = Policy {
+        udp: Some(stack::UdpRule {
+            peer: stack::GATEWAY_IP,
+            peer_port: stack::PEER_PORT,
+            local_port: stack::LOCAL_PORT,
+        }),
+    };
     let network = Network::new(device, clock.nonce(), policy);
     crate::info!("Network policy: default deny; only 10.0.2.15:49152 -> 10.0.2.2:8081 UDP echo");
-    Ok(Some(Runtime { network, clock, timer_ticks }))
+    Ok(Some(Runtime {
+        network,
+        clock,
+        timer_ticks,
+    }))
 }
 
 #[cfg(feature = "bsp_qemu_x86")]
@@ -234,7 +292,10 @@ impl Runtime {
                     return true;
                 }
             };
-            let start = self.network.reset(&payload[..length]).and_then(|()| self.network.start(now));
+            let start = self
+                .network
+                .reset(&payload[..length])
+                .and_then(|()| self.network.start(now));
             if let Err(message) = start {
                 crate::warn!("UDP request failed: {}", message);
                 user::complete(user::FAILED);
@@ -250,7 +311,10 @@ impl Runtime {
             }
             return false;
         }
-        let result = self.clock.milliseconds().and_then(|now| self.network.poll(now));
+        let result = self
+            .clock
+            .milliseconds()
+            .and_then(|now| self.network.poll(now));
         match result {
             Ok(Status::Waiting) => false,
             Ok(Status::Reply) => {
@@ -265,7 +329,10 @@ impl Runtime {
                 user::complete(user::TIMEOUT);
                 false
             }
-            Ok(_) => { user::complete(user::FAILED); false }
+            Ok(_) => {
+                user::complete(user::FAILED);
+                false
+            }
             Err(message) => {
                 crate::warn!("Networking stopped: {}", message);
                 user::set_available(false);

@@ -3,7 +3,11 @@
 use model_compute::{scaled_dot_product_attention, Error};
 
 fn assert_close(actual: f32, expected: f32, tolerance: f32) {
-    let difference = if actual > expected { actual - expected } else { expected - actual };
+    let difference = if actual > expected {
+        actual - expected
+    } else {
+        expected - actual
+    };
     assert!(difference <= tolerance, "{actual} != {expected}");
 }
 
@@ -34,11 +38,23 @@ fn scaled_attention_rejects_invalid_shapes_and_non_finite_inputs_without_output_
         Err(Error::InvalidDimensions),
     );
     assert_eq!(
-        scaled_dot_product_attention(&[1.0, 0.0], &[1.0, 0.0], &[1.0, 0.0], &mut output, &mut [0.0]),
+        scaled_dot_product_attention(
+            &[1.0, 0.0],
+            &[1.0, 0.0],
+            &[1.0, 0.0],
+            &mut output,
+            &mut [0.0]
+        ),
         Err(Error::InvalidDimensions),
     );
     assert_eq!(
-        scaled_dot_product_attention(&[1.0, 0.0], &[1.0, 0.0], &[f32::NAN, 0.0], &mut output, &mut scratch),
+        scaled_dot_product_attention(
+            &[1.0, 0.0],
+            &[1.0, 0.0],
+            &[f32::NAN, 0.0],
+            &mut output,
+            &mut scratch
+        ),
         Err(Error::NonFiniteInput),
     );
     assert_eq!(output, [77.0, 88.0]);
@@ -49,13 +65,7 @@ fn scaled_attention_reports_score_overflow_before_writing_output() {
     let mut output = [77.0];
     let mut scratch = [0.0; 2];
     assert_eq!(
-        scaled_dot_product_attention(
-            &[f32::MAX],
-            &[f32::MAX],
-            &[1.0],
-            &mut output,
-            &mut scratch,
-        ),
+        scaled_dot_product_attention(&[f32::MAX], &[f32::MAX], &[1.0], &mut output, &mut scratch,),
         Err(Error::NonFiniteResult),
     );
     assert_eq!(output, [77.0]);

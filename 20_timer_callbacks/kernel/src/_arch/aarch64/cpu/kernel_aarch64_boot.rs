@@ -60,10 +60,7 @@ global_asm!(
 /// - The `bss` section is not initialized yet. The code must not use or reference it in any way.
 /// - The HW state of EL1 must be prepared in a sound way.
 #[inline(always)]
-unsafe fn prepare_el2_to_el1_transition(
-    virt_stack_end_exclusive_addr: u64,
-    virt_entry_addr: u64,
-) {
+unsafe fn prepare_el2_to_el1_transition(virt_stack_end_exclusive_addr: u64, virt_entry_addr: u64) {
     // Enable timer counter registers for EL1.
     CNTHCTL_EL2.write(CNTHCTL_EL2::EL1PCEN::SET + CNTHCTL_EL2::EL1PCTEN::SET);
 

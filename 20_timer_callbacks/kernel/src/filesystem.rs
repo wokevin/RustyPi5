@@ -11,28 +11,30 @@ pub mod gpt;
 #[allow(dead_code)]
 #[path = "filesystem/allocator.rs"]
 mod allocator;
-#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
-#[path = "filesystem/mkdir_test.rs"]
-pub(crate) mod mkdir_test;
-#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
-#[path = "filesystem/write_file.rs"]
-pub(crate) mod write_file;
+#[cfg(feature = "bsp_qemu_x86")]
+#[path = "filesystem/ata.rs"]
+mod ata;
 #[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
 #[path = "filesystem/delete.rs"]
 pub(crate) mod delete;
 #[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
-#[path = "../../tools/write_journal.rs"]
-mod write_journal;
+#[path = "filesystem/mkdir_test.rs"]
+pub(crate) mod mkdir_test;
+#[cfg(feature = "pi5_nvme_model_probe")]
+#[path = "../../ai/kernel/filesystem_model_adapter.rs"]
+pub(crate) mod model_source;
 #[cfg(any(test, feature = "pi5_nvme_root"))]
 #[path = "filesystem/pi5_root_session.rs"]
 pub mod pi5_root_session;
 #[cfg(feature = "bsp_qemu_x86")]
-mod ata;
-#[cfg(feature = "bsp_qemu_x86")]
+#[path = "filesystem/shell.rs"]
 pub mod shell;
-#[cfg(feature = "pi5_nvme_model_probe")]
-#[path = "../../ai/kernel/filesystem_model_adapter.rs"]
-pub(crate) mod model_source;
+#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
+#[path = "filesystem/write_file.rs"]
+pub(crate) mod write_file;
+#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
+#[path = "../../tools/write_journal.rs"]
+mod write_journal;
 
 /// Sector access required by the filesystem; addresses are absolute disk LBAs.
 ///
@@ -44,7 +46,13 @@ pub trait SectorRead {
     /// Read one complete sector, reporting I/O or bounds errors.
     fn read_sector(&mut self, lba: u64, output: &mut [u8; 512]) -> Result<(), &'static str>;
     /// Stage a sector in the data region of the filesystem at `[start, end)`.
-    fn write_data_sector(&mut self, _start: u64, _end: u64, _lba: u64, _data: &[u8; 512]) -> Result<(), &'static str> {
+    fn write_data_sector(
+        &mut self,
+        _start: u64,
+        _end: u64,
+        _lba: u64,
+        _data: &[u8; 512],
+    ) -> Result<(), &'static str> {
         Err("Filesystem data writes are unavailable")
     }
     /// Persist previously staged data before its metadata is committed.
@@ -136,7 +144,9 @@ impl Node {
     }
 
     fn accessible(&self, user: Identity) -> bool {
-        if self.kind == 0 { return false; }
+        if self.kind == 0 {
+            return false;
+        }
         let shift = if self.uid == user.uid {
             6
         } else if self.gid == user.gid {
@@ -210,7 +220,9 @@ impl Filesystem {
         for index in 0..fs.count {
             let node = fs.node(disk, index)?;
             if node.kind == 0 {
-                if index == 0 { return Err("Invalid root inode"); }
+                if index == 0 {
+                    return Err("Invalid root inode");
+                }
                 if fs.is_allocated(disk, 1, index as u64)? {
                     return Err("Deleted inode remains allocated");
                 }
@@ -275,7 +287,12 @@ impl Filesystem {
         Ok(())
     }
 
-    fn is_allocated(&self, disk: &mut impl SectorRead, bitmap: u64, bit: u64) -> Result<bool, &'static str> {
+    fn is_allocated(
+        &self,
+        disk: &mut impl SectorRead,
+        bitmap: u64,
+        bit: u64,
+    ) -> Result<bool, &'static str> {
         let mut sector = [0u8; 512];
         disk.read_sector(self.start + bitmap * 8 + bit / 4096, &mut sector)?;
         Ok(sector[(bit % 4096 / 8) as usize] & (1 << (bit % 8)) != 0)
@@ -470,7 +487,9 @@ impl Filesystem {
         user: Identity,
     ) -> Result<u64, &'static str> {
         let node = self.authorized_node(disk, inode, user)?;
-        if node.directory { return Err(UNAVAILABLE); }
+        if node.directory {
+            return Err(UNAVAILABLE);
+        }
         Ok(node.size)
     }
 

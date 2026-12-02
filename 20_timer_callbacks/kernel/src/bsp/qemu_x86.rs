@@ -28,7 +28,9 @@ pub mod driver {
             crate::warn!("Framebuffer console unavailable: {}", message);
         }
 
-        unsafe { super::cpu::discover_cores()?; }
+        unsafe {
+            super::cpu::discover_cores()?;
+        }
 
         Ok(())
     }

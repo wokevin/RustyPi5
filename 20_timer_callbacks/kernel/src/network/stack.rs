@@ -14,7 +14,10 @@ pub const MAX_PAYLOAD: usize = 96;
 
 /// Direction of a datagram relative to the local interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction { Ingress, Egress }
+pub enum Direction {
+    Ingress,
+    Egress,
+}
 
 /// The sole allowed UDP peer and port pair; all other UDP traffic is denied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,19 +35,34 @@ pub struct Policy {
 
 impl Policy {
     /// Create a policy that denies all UDP traffic.
-    pub const fn deny_all() -> Self { Self { udp: None } }
+    pub const fn deny_all() -> Self {
+        Self { udp: None }
+    }
 
     /// Check an exact IPv4 address and UDP port tuple in the given direction.
-    pub fn allows(&self, direction: Direction, source: [u8; 4], destination: [u8; 4],
-        source_port: u16, destination_port: u16) -> bool
-    {
+    pub fn allows(
+        &self,
+        direction: Direction,
+        source: [u8; 4],
+        destination: [u8; 4],
+        source_port: u16,
+        destination_port: u16,
+    ) -> bool {
         match self.udp {
             None => false,
             Some(rule) => match direction {
-                Direction::Ingress => source == rule.peer && destination == LOCAL_IP
-                    && source_port == rule.peer_port && destination_port == rule.local_port,
-                Direction::Egress => source == LOCAL_IP && destination == rule.peer
-                    && source_port == rule.local_port && destination_port == rule.peer_port,
+                Direction::Ingress => {
+                    source == rule.peer
+                        && destination == LOCAL_IP
+                        && source_port == rule.peer_port
+                        && destination_port == rule.local_port
+                }
+                Direction::Egress => {
+                    source == LOCAL_IP
+                        && destination == rule.peer
+                        && source_port == rule.local_port
+                        && destination_port == rule.peer_port
+                }
             },
         }
     }
@@ -52,11 +70,21 @@ impl Policy {
 
 /// Classification of a frame rejected by parsing or policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DropReason { Malformed, Unsupported, Policy, Unsolicited }
+pub enum DropReason {
+    Malformed,
+    Unsupported,
+    Policy,
+    Unsolicited,
+}
 
 /// Result of processing a frame; `Transmit` gives the length written to output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Event { None, Transmit(usize), Reply, Drop(DropReason) }
+pub enum Event {
+    None,
+    Transmit(usize),
+    Reply,
+    Drop(DropReason),
+}
 
 /// Allocation-free ARP and UDP echo state for one configured peer and request.
 pub struct Stack {
@@ -76,7 +104,16 @@ impl Stack {
         let mut payload = [0; MAX_PAYLOAD];
         payload[..PROBE_LABEL.len()].copy_from_slice(PROBE_LABEL);
         payload[PROBE_LABEL.len()..PROBE_LEN].copy_from_slice(&nonce.to_be_bytes());
-        Self { mac, gateway: None, policy, payload, payload_len: PROBE_LEN, pending: false, received: 0, dropped: 0 }
+        Self {
+            mac,
+            gateway: None,
+            policy,
+            payload,
+            payload_len: PROBE_LEN,
+            pending: false,
+            received: 0,
+            dropped: 0,
+        }
     }
 
     /// Replace the payload when no exchange is pending; empty or oversized input fails.
@@ -91,7 +128,13 @@ impl Stack {
 
     /// Retry the same outstanding datagram; no new flow or listener is created.
     pub fn probe(&mut self, out: &mut [u8; MAX_FRAME]) -> Result<usize, &'static str> {
-        if !self.policy.allows(Direction::Egress, LOCAL_IP, GATEWAY_IP, LOCAL_PORT, PEER_PORT) {
+        if !self.policy.allows(
+            Direction::Egress,
+            LOCAL_IP,
+            GATEWAY_IP,
+            LOCAL_PORT,
+            PEER_PORT,
+        ) {
             return Err("Network probe denied by egress policy");
         }
         self.pending = true;
@@ -102,7 +145,9 @@ impl Stack {
     }
 
     /// Revoke the outstanding reply allowance on timeout or transmission failure.
-    pub fn cancel(&mut self) { self.pending = false; }
+    pub fn cancel(&mut self) {
+        self.pending = false;
+    }
 
     /// Validate one received frame and optionally write a response to `out`.
     ///
@@ -110,12 +155,16 @@ impl Stack {
     pub fn receive(&mut self, frame: &[u8], out: &mut [u8; MAX_FRAME]) -> Event {
         self.received = self.received.saturating_add(1);
         let event = self.parse(frame, out);
-        if let Event::Drop(_) = event { self.dropped = self.dropped.saturating_add(1); }
+        if let Event::Drop(_) = event {
+            self.dropped = self.dropped.saturating_add(1);
+        }
         event
     }
 
     fn parse(&mut self, frame: &[u8], out: &mut [u8; MAX_FRAME]) -> Event {
-        if frame.len() < 14 || frame.len() > MAX_FRAME { return Event::Drop(DropReason::Malformed); }
+        if frame.len() < 14 || frame.len() > MAX_FRAME {
+            return Event::Drop(DropReason::Malformed);
+        }
         if frame[..6] != self.mac && frame[..6] != [255; 6] {
             return Event::Drop(DropReason::Policy);
         }
@@ -133,10 +182,18 @@ impl Stack {
         if frame.len() < 42 || frame[14..20] != [0, 1, 8, 0, 6, 4] {
             return Event::Drop(DropReason::Malformed);
         }
-        if !self.policy.allows(Direction::Egress, LOCAL_IP, GATEWAY_IP, LOCAL_PORT, PEER_PORT)
-            || frame[22..28] != frame[6..12] || frame[28..32] != GATEWAY_IP
+        if !self.policy.allows(
+            Direction::Egress,
+            LOCAL_IP,
+            GATEWAY_IP,
+            LOCAL_PORT,
+            PEER_PORT,
+        ) || frame[22..28] != frame[6..12]
+            || frame[28..32] != GATEWAY_IP
             || frame[38..42] != LOCAL_IP
-        { return Event::Drop(DropReason::Policy); }
+        {
+            return Event::Drop(DropReason::Policy);
+        }
         let mut peer = [0; 6];
         peer.copy_from_slice(&frame[6..12]);
         if self.gateway.map_or(false, |known| known != peer) {
@@ -153,25 +210,50 @@ impl Stack {
     }
 
     fn receive_ip(&mut self, frame: &[u8]) -> Event {
-        if frame.len() < 34 || frame[14] != 0x45 { return Event::Drop(DropReason::Malformed); }
+        if frame.len() < 34 || frame[14] != 0x45 {
+            return Event::Drop(DropReason::Malformed);
+        }
         let ip = &frame[14..];
         let length = be16(ip, 2) as usize;
-        if length < 28 || length > ip.len() || checksum(&ip[..20]) != 0
-            || be16(ip, 6) & 0xBFFF != 0 || ip[8] == 0
-        { return Event::Drop(DropReason::Malformed); }
-        if ip[9] != 17 { return Event::Drop(DropReason::Unsupported); }
-        let mut source = [0; 4]; source.copy_from_slice(&ip[12..16]);
-        let mut destination = [0; 4]; destination.copy_from_slice(&ip[16..20]);
+        if length < 28
+            || length > ip.len()
+            || checksum(&ip[..20]) != 0
+            || be16(ip, 6) & 0xBFFF != 0
+            || ip[8] == 0
+        {
+            return Event::Drop(DropReason::Malformed);
+        }
+        if ip[9] != 17 {
+            return Event::Drop(DropReason::Unsupported);
+        }
+        let mut source = [0; 4];
+        source.copy_from_slice(&ip[12..16]);
+        let mut destination = [0; 4];
+        destination.copy_from_slice(&ip[16..20]);
         let udp = &ip[20..length];
-        if be16(udp, 4) as usize != udp.len() || udp_checksum(source, destination, udp) != 0
+        if be16(udp, 4) as usize != udp.len()
+            || udp_checksum(source, destination, udp) != 0
             || be16(udp, 6) == 0
-        { return Event::Drop(DropReason::Malformed); }
-        if frame[..6] != self.mac || !self.policy.allows(Direction::Ingress, source,
-            destination, be16(udp, 0), be16(udp, 2))
-        { return Event::Drop(DropReason::Policy); }
-        if !self.pending || self.gateway.map_or(true, |mac| frame[6..12] != mac)
+        {
+            return Event::Drop(DropReason::Malformed);
+        }
+        if frame[..6] != self.mac
+            || !self.policy.allows(
+                Direction::Ingress,
+                source,
+                destination,
+                be16(udp, 0),
+                be16(udp, 2),
+            )
+        {
+            return Event::Drop(DropReason::Policy);
+        }
+        if !self.pending
+            || self.gateway.map_or(true, |mac| frame[6..12] != mac)
             || udp[8..] != self.payload[..self.payload_len]
-        { return Event::Drop(DropReason::Unsolicited); }
+        {
+            return Event::Drop(DropReason::Unsolicited);
+        }
         self.pending = false;
         Event::Reply
     }
@@ -189,7 +271,9 @@ impl Stack {
         put16(out, 20, operation);
         out[22..28].copy_from_slice(&self.mac);
         out[28..32].copy_from_slice(&LOCAL_IP);
-        if operation == 2 { out[32..38].copy_from_slice(&peer); }
+        if operation == 2 {
+            out[32..38].copy_from_slice(&peer);
+        }
         out[38..42].copy_from_slice(&GATEWAY_IP);
         60
     }
@@ -224,13 +308,20 @@ fn put16(bytes: &mut [u8], offset: usize, value: u16) {
     bytes[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
 }
 fn sum(bytes: &[u8]) -> u32 {
-    bytes.chunks(2).map(|pair| ((pair[0] as u32) << 8) | pair.get(1).copied().unwrap_or(0) as u32).sum()
+    bytes
+        .chunks(2)
+        .map(|pair| ((pair[0] as u32) << 8) | pair.get(1).copied().unwrap_or(0) as u32)
+        .sum()
 }
 fn finish(mut value: u32) -> u16 {
-    while value >> 16 != 0 { value = (value & 0xFFFF) + (value >> 16); }
+    while value >> 16 != 0 {
+        value = (value & 0xFFFF) + (value >> 16);
+    }
     !(value as u16)
 }
-pub fn checksum(bytes: &[u8]) -> u16 { finish(sum(bytes)) }
+pub fn checksum(bytes: &[u8]) -> u16 {
+    finish(sum(bytes))
+}
 fn udp_checksum(source: [u8; 4], destination: [u8; 4], udp: &[u8]) -> u16 {
     finish(sum(&source) + sum(&destination) + 17 + udp.len() as u32 + sum(udp))
 }

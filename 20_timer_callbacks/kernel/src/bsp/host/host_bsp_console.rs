@@ -28,32 +28,32 @@ pub static HOST_CONSOLE: HostConsole = HostConsole;
 //--------------------------------------------------------------------------------------------------
 
 impl interface::Write for HostConsole {
-	fn write_char(&self, c: char) {
-		print!("{}", c);
-	}
+    fn write_char(&self, c: char) {
+        print!("{}", c);
+    }
 
-	fn write_array(&self, a: &[char]) {
-		for c in a {
-			print!("{}", c);
-		}
-	}
+    fn write_array(&self, a: &[char]) {
+        for c in a {
+            print!("{}", c);
+        }
+    }
 
-	fn write_fmt(&self, args: fmt::Arguments) -> fmt::Result {
-		use std::io::Write;
-		std::print!("{}", args);
-		std::io::stdout().flush().ok();
+    fn write_fmt(&self, args: fmt::Arguments) -> fmt::Result {
+        use std::io::Write;
+        std::print!("{}", args);
+        std::io::stdout().flush().ok();
 
-		Ok(())
-	}
+        Ok(())
+    }
 
-	fn flush(&self) {
-		use std::io::Write;
-		std::io::stdout().flush().ok();
-	}
+    fn flush(&self) {
+        use std::io::Write;
+        std::io::stdout().flush().ok();
+    }
 }
 
 impl interface::Read for HostConsole {
-	fn clear_rx(&self) {}
+    fn clear_rx(&self) {}
 }
 
 impl interface::Statistics for HostConsole {}

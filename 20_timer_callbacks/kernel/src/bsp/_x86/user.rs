@@ -11,10 +11,17 @@ use core::arch::{asm, global_asm};
 #[cfg(feature = "bsp_qemu_x86")]
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
-use crate::{bsp, console::interface::Write};
-pub(super) use crate::user::{SYS_READ, SYS_SCRIPT_LOAD, SYS_NET_STATUS, SYS_NET_SEND, SYS_NET_RESULT};
-use crate::user::{SYS_WRITE, SYS_LS, SYS_PWD, SYS_CD, SYS_CAT, SYS_MKDIR, SYS_MKFILE,
-    SYS_WRITEFILE, SYS_APPEND, SYS_RM, SYS_RMDIR};
+pub(super) use crate::user::{
+    SYS_NET_RESULT, SYS_NET_SEND, SYS_NET_STATUS, SYS_READ, SYS_SCRIPT_LOAD,
+};
+use crate::{
+    bsp,
+    console::interface::Write,
+    user::{
+        SYS_APPEND, SYS_CAT, SYS_CD, SYS_LS, SYS_MKDIR, SYS_MKFILE, SYS_PWD, SYS_RM, SYS_RMDIR,
+        SYS_WRITE, SYS_WRITEFILE,
+    },
+};
 
 #[cfg(feature = "bsp_qemu_x86")]
 static PREPARED: AtomicBool = AtomicBool::new(false);
@@ -76,7 +83,8 @@ static PROMPT: [u8; 17] = *b"User A [ring 3]$ ";
 static HELP: [u8; b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  ps         List demo processes\r\n  kill <pid> Stop a process (only PID 1 exists)\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n".len()] = *b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  ps         List demo processes\r\n  kill <pid> Stop a process (only PID 1 exists)\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n";
 #[cfg(feature = "bsp_qemu_x86")]
 #[link_section = ".user_data"]
-static SCRIPT_HELP: [u8; b"script | run <file> | path [directories]\r\n".len()] = *b"script | run <file> | path [directories]\r\n";
+static SCRIPT_HELP: [u8; b"script | run <file> | path [directories]\r\n".len()] =
+    *b"script | run <file> | path [directories]\r\n";
 #[cfg(feature = "bsp_qemu_x86")]
 #[link_section = ".user_data"]
 static AGENT_HELP: [u8; b"agent      Collect and review an agent request (prototype)\r\ndate       Show the QEMU UTC clock\r\n".len()] = *b"agent      Collect and review an agent request (prototype)\r\ndate       Show the QEMU UTC clock\r\n";
@@ -144,15 +152,21 @@ global_asm!(
 /// CPUs. A preparation failure is returned to the caller.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn prepare() -> Result<(), &'static str> {
-    if bsp::cpu::current_core_id().raw() != 0 { return Err("Only boot CPU may prepare user mappings"); }
-    if PREPARED.load(Ordering::Acquire) { return Err("User image already prepared"); }
+    if bsp::cpu::current_core_id().raw() != 0 {
+        return Err("Only boot CPU may prepare user mappings");
+    }
+    if PREPARED.load(Ordering::Acquire) {
+        return Err("User image already prepared");
+    }
     if bsp::cpu::core_count() < 2 {
         return Err("Dedicated kernel CPU requires at least two CPUs; use -Smp 2 or greater");
     }
     crate::filesystem::shell::init()?;
     crate::info!("RustyPi5FS mounted; access-based enumeration enabled.");
     install_user_mappings()?;
-    unsafe { bsp::idt::install_user_syscall_gate(user_syscall_entry as usize); }
+    unsafe {
+        bsp::idt::install_user_syscall_gate(user_syscall_entry as usize);
+    }
     PREPARED.store(true, Ordering::Release);
     Ok(())
 }
@@ -170,10 +184,13 @@ pub fn launch_on(id: crate::cpu::smp::CpuId) -> Result<(), &'static str> {
     if !crate::cpu::topology::user_eligible(index, cpu.is_online()) {
         return Err("Shell CPU must be an online secondary");
     }
-    SHELL_CPU.compare_exchange(usize::MAX, index, Ordering::Release, Ordering::Relaxed)
+    SHELL_CPU
+        .compare_exchange(usize::MAX, index, Ordering::Release, Ordering::Relaxed)
         .map_err(|_| "Shell already assigned")?;
     for _ in 0..10_000_000 {
-        if SHELL_STARTED.load(Ordering::Acquire) { return Ok(()); }
+        if SHELL_STARTED.load(Ordering::Acquire) {
+            return Ok(());
+        }
         core::hint::spin_loop();
     }
     Err("Shell CPU did not acknowledge launch")
@@ -185,7 +202,9 @@ pub fn secondary_idle() -> ! {
     let id = bsp::cpu::current_core_id().raw() as usize;
     assert!(id != 0);
     loop {
-        if SHELL_CPU.load(Ordering::Acquire) == id { start(); }
+        if SHELL_CPU.load(Ordering::Acquire) == id {
+            start();
+        }
         core::hint::spin_loop();
     }
 }
@@ -199,12 +218,16 @@ pub fn start() -> ! {
     {
         bsp::cpu::assert_user_cpu();
         assert!(PREPARED.load(Ordering::Acquire), "User image not prepared");
-        unsafe { activate_user_mappings(); }
+        unsafe {
+            activate_user_mappings();
+        }
     }
     #[cfg(not(feature = "bsp_qemu_x86"))]
     {
         install_user_mappings().expect("Cannot enter user mode");
-        unsafe { bsp::idt::install_user_syscall_gate(user_syscall_entry as usize); }
+        unsafe {
+            bsp::idt::install_user_syscall_gate(user_syscall_entry as usize);
+        }
     }
 
     let (entry, stack) = unsafe {
@@ -213,13 +236,18 @@ pub fn start() -> ! {
             core::ptr::addr_of!(__user_stack_end) as usize,
         )
     };
-    if entry < USER_BASE || entry >= USER_BASE + USER_REGION_SIZE
-        || stack <= USER_BASE || stack > USER_BASE + USER_REGION_SIZE
+    if entry < USER_BASE
+        || entry >= USER_BASE + USER_REGION_SIZE
+        || stack <= USER_BASE
+        || stack > USER_BASE + USER_REGION_SIZE
     {
         panic!("User shell linker placement is outside its dedicated region");
     }
 
-    crate::info!("Entering User A shell at ring 3 on CPU {}; kernel pages are supervisor-only.", crate::cpu::smp::core_id().raw());
+    crate::info!(
+        "Entering User A shell at ring 3 on CPU {}; kernel pages are supervisor-only.",
+        crate::cpu::smp::core_id().raw()
+    );
     #[cfg(feature = "bsp_qemu_x86")]
     {
         SHELL_PROCESS_STATE.store(PROCESS_RUNNING, Ordering::Release);
@@ -262,12 +290,19 @@ fn install_user_mappings() -> Result<(), &'static str> {
         pml4.write((pdpt as u64) | PRESENT | WRITABLE | USER);
         for i in 0..4 {
             let directory = directories.add(i);
-            pdpt.add(i).write((directory as u64) | PRESENT | WRITABLE | USER);
+            pdpt.add(i)
+                .write((directory as u64) | PRESENT | WRITABLE | USER);
             let entries = directory as *mut u64;
             for j in 0..512 {
                 let physical = (i * 1024 * 1024 * 1024 + j * 2 * 1024 * 1024) as u64;
-                let cache_flags = if physical == 0xFEE0_0000 { (1 << 3) | (1 << 4) } else { 0 };
-                entries.add(j).write(physical | PRESENT | WRITABLE | HUGE | cache_flags);
+                let cache_flags = if physical == 0xFEE0_0000 {
+                    (1 << 3) | (1 << 4)
+                } else {
+                    0
+                };
+                entries
+                    .add(j)
+                    .write(physical | PRESENT | WRITABLE | HUGE | cache_flags);
             }
         }
 
@@ -276,10 +311,30 @@ fn install_user_mappings() -> Result<(), &'static str> {
             .add(USER_BASE / (2 * 1024 * 1024))
             .write((user_pt as u64) | PRESENT | WRITABLE | USER);
 
-        map_user_range(user_pt, symbol_addr(core::ptr::addr_of!(__user_text_start)), symbol_addr(core::ptr::addr_of!(__user_text_end)), PRESENT | USER)?;
-        map_user_range(user_pt, symbol_addr(core::ptr::addr_of!(__user_rodata_start)), symbol_addr(core::ptr::addr_of!(__user_rodata_end)), PRESENT | USER | NO_EXECUTE)?;
-        map_user_range(user_pt, symbol_addr(core::ptr::addr_of!(__user_data_start)), symbol_addr(core::ptr::addr_of!(__user_data_end)), PRESENT | WRITABLE | USER | NO_EXECUTE)?;
-        map_user_range(user_pt, symbol_addr(core::ptr::addr_of!(__user_stack_start)), symbol_addr(core::ptr::addr_of!(__user_stack_end)), PRESENT | WRITABLE | USER | NO_EXECUTE)?;
+        map_user_range(
+            user_pt,
+            symbol_addr(core::ptr::addr_of!(__user_text_start)),
+            symbol_addr(core::ptr::addr_of!(__user_text_end)),
+            PRESENT | USER,
+        )?;
+        map_user_range(
+            user_pt,
+            symbol_addr(core::ptr::addr_of!(__user_rodata_start)),
+            symbol_addr(core::ptr::addr_of!(__user_rodata_end)),
+            PRESENT | USER | NO_EXECUTE,
+        )?;
+        map_user_range(
+            user_pt,
+            symbol_addr(core::ptr::addr_of!(__user_data_start)),
+            symbol_addr(core::ptr::addr_of!(__user_data_end)),
+            PRESENT | WRITABLE | USER | NO_EXECUTE,
+        )?;
+        map_user_range(
+            user_pt,
+            symbol_addr(core::ptr::addr_of!(__user_stack_start)),
+            symbol_addr(core::ptr::addr_of!(__user_stack_end)),
+            PRESENT | WRITABLE | USER | NO_EXECUTE,
+        )?;
 
         activate_user_mappings();
     }
@@ -294,12 +349,21 @@ pub fn map_device_mmio(base: usize, length: usize) -> Result<(), &'static str> {
         || !crate::exception::asynchronous::is_local_irq_masked()
         || !PREPARED.load(Ordering::Acquire)
         || SHELL_CPU.load(Ordering::Acquire) != usize::MAX
-    { return Err("Device mapping requires prepared CPU 0 before user launch"); }
-    let end = base.checked_add(length).ok_or("Device MMIO range overflow")?;
+    {
+        return Err("Device mapping requires prepared CPU 0 before user launch");
+    }
+    let end = base
+        .checked_add(length)
+        .ok_or("Device MMIO range overflow")?;
     // Fixed QEMU PC has 512 MiB RAM; OVMF assigns PCI BARs starting at 2 GiB.
-    if length != 0x20000 || base % length != 0 || base < 0x8000_0000
-        || end > 0xFEC0_0000 || super::video::overlaps_framebuffer(base, end)
-    { return Err("Device MMIO overlaps RAM, framebuffer or reserved platform memory"); }
+    if length != 0x20000
+        || base % length != 0
+        || base < 0x8000_0000
+        || end > 0xFEC0_0000
+        || super::video::overlaps_framebuffer(base, end)
+    {
+        return Err("Device MMIO overlaps RAM, framebuffer or reserved platform memory");
+    }
     if DEVICE_MAPPED.swap(true, Ordering::AcqRel) {
         return Err("Device MMIO mapping already reserved");
     }
@@ -308,16 +372,27 @@ pub fn map_device_mmio(base: usize, length: usize) -> Result<(), &'static str> {
         let table = core::ptr::addr_of_mut!(DEVICE_PAGE_TABLE.0) as *mut u64;
         for index in 0..512 {
             let address = huge_base + index * PAGE_SIZE;
-            let cache = if address >= base && address < end { (1 << 3) | (1 << 4) } else { 0 };
-            table.add(index).write(address as u64 | PRESENT | WRITABLE | NO_EXECUTE | cache);
+            let cache = if address >= base && address < end {
+                (1 << 3) | (1 << 4)
+            } else {
+                0
+            };
+            table
+                .add(index)
+                .write(address as u64 | PRESENT | WRITABLE | NO_EXECUTE | cache);
         }
         let directories = core::ptr::addr_of_mut!(PAGE_DIRECTORIES) as *mut u64;
-        directories.add(huge_base / 0x20_0000)
+        directories
+            .add(huge_base / 0x20_0000)
             .write(table as u64 | PRESENT | WRITABLE);
         // Flush this CPU's previous huge translation. APs load CR3 before user execution.
         asm!("mov cr3, {}", in(reg) core::ptr::addr_of!(PML4) as u64, options(nostack, preserves_flags));
     }
-    crate::info!("Network MMIO: {:#x}..{:#x} supervisor-only uncached NX", base, end);
+    crate::info!(
+        "Network MMIO: {:#x}..{:#x} supervisor-only uncached NX",
+        base,
+        end
+    );
     Ok(())
 }
 
@@ -334,9 +409,17 @@ unsafe fn activate_user_mappings() {
     asm!("mov cr3, {}", in(reg) core::ptr::addr_of!(PML4) as u64, options(nostack, preserves_flags));
 }
 
-unsafe fn map_user_range(table: *mut u64, start: usize, end: usize, flags: u64) -> Result<(), &'static str> {
-    if start > end || start < USER_BASE || end > USER_BASE + USER_REGION_SIZE
-        || start % PAGE_SIZE != 0 || end % PAGE_SIZE != 0
+unsafe fn map_user_range(
+    table: *mut u64,
+    start: usize,
+    end: usize,
+    flags: u64,
+) -> Result<(), &'static str> {
+    if start > end
+        || start < USER_BASE
+        || end > USER_BASE + USER_REGION_SIZE
+        || start % PAGE_SIZE != 0
+        || end % PAGE_SIZE != 0
     {
         return Err("User section is unaligned or outside its reserved virtual region");
     }
@@ -383,7 +466,9 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
         #[cfg(feature = "bsp_qemu_x86")]
         crate::user::SYS_DATE => match crate::bsp::rtc::now().and_then(|time| time.format_utc()) {
             Ok(text) => {
-                for byte in text { bsp::console::UART.write_char(byte as char); }
+                for byte in text {
+                    bsp::console::UART.write_char(byte as char);
+                }
                 bsp::console::UART.write_char('\r');
                 bsp::console::UART.write_char('\n');
                 0
@@ -422,14 +507,20 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
 
 #[cfg(feature = "bsp_qemu_x86")]
 fn list_processes() {
-    for byte in b"PID STATE   CPU COMMAND\r\n" { bsp::console::UART.write_char(*byte as char); }
-    for byte in b"1   " { bsp::console::UART.write_char(*byte as char); }
+    for byte in b"PID STATE   CPU COMMAND\r\n" {
+        bsp::console::UART.write_char(*byte as char);
+    }
+    for byte in b"1   " {
+        bsp::console::UART.write_char(*byte as char);
+    }
     let state = match SHELL_PROCESS_STATE.load(Ordering::Acquire) {
         PROCESS_RUNNING => b"RUNNING " as &[u8],
         PROCESS_STOPPED => b"STOPPED ",
         _ => b"STARTING",
     };
-    for byte in state { bsp::console::UART.write_char(*byte as char); }
+    for byte in state {
+        bsp::console::UART.write_char(*byte as char);
+    }
     let cpu = SHELL_CPU.load(Ordering::Acquire);
     let mut digits = [0u8; 20];
     let mut length = 0;
@@ -442,28 +533,46 @@ fn list_processes() {
             digits[length] = b'0' + (value % 10) as u8;
             length += 1;
             value /= 10;
-            if value == 0 { break; }
+            if value == 0 {
+                break;
+            }
         }
         digits[..length].reverse();
     }
-    for byte in &digits[..length] { bsp::console::UART.write_char(*byte as char); }
-    for byte in b" user-shell\r\n" { bsp::console::UART.write_char(*byte as char); }
+    for byte in &digits[..length] {
+        bsp::console::UART.write_char(*byte as char);
+    }
+    for byte in b" user-shell\r\n" {
+        bsp::console::UART.write_char(*byte as char);
+    }
 }
 
 #[cfg(feature = "bsp_qemu_x86")]
 fn terminate_shell() -> ! {
-    if SHELL_PROCESS_STATE.compare_exchange(
-        PROCESS_RUNNING, PROCESS_STOPPED, Ordering::AcqRel, Ordering::Acquire
-    ).is_err() {
+    if SHELL_PROCESS_STATE
+        .compare_exchange(
+            PROCESS_RUNNING,
+            PROCESS_STOPPED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_err()
+    {
         process_terminated();
     }
-    for byte in b"Process 1 stopped.\r\n" { bsp::console::UART.write_char(*byte as char); }
+    for byte in b"Process 1 stopped.\r\n" {
+        bsp::console::UART.write_char(*byte as char);
+    }
     process_terminated()
 }
 
 #[cfg(feature = "bsp_qemu_x86")]
 extern "C" fn process_terminated() -> ! {
-    loop { unsafe { asm!("cli; hlt", options(nomem, nostack)); } }
+    loop {
+        unsafe {
+            asm!("cli; hlt", options(nomem, nostack));
+        }
+    }
 }
 
 #[cfg(feature = "bsp_qemu_x86")]
@@ -473,7 +582,9 @@ fn user_network_send(address: usize, length: usize) -> usize {
         return crate::network::mailbox::INVALID;
     }
     let mut command = [0u8; 127];
-    unsafe { core::ptr::copy_nonoverlapping(address as *const u8, command.as_mut_ptr(), length); }
+    unsafe {
+        core::ptr::copy_nonoverlapping(address as *const u8, command.as_mut_ptr(), length);
+    }
     crate::network::mailbox::submit(&command[..length])
 }
 
@@ -485,20 +596,32 @@ fn user_load_script(request: usize, length: usize) -> usize {
     }
     let fields = request as *const usize;
     let (path_address, path_length, output_address, capacity) = unsafe {
-        (fields.read_unaligned(), fields.add(1).read_unaligned(), fields.add(2).read_unaligned(), fields.add(3).read_unaligned())
+        (
+            fields.read_unaligned(),
+            fields.add(1).read_unaligned(),
+            fields.add(2).read_unaligned(),
+            fields.add(3).read_unaligned(),
+        )
     };
-    if path_length == 0 || path_length > 127 || capacity != 4096
-        || !user_range_readable(path_address, path_length) || !user_range_writable(output_address, capacity)
+    if path_length == 0
+        || path_length > 127
+        || capacity != 4096
+        || !user_range_readable(path_address, path_length)
+        || !user_range_writable(output_address, capacity)
     {
         crate::warn!("Rejected invalid script path or output buffer");
         return usize::MAX;
     }
     let mut path = [0u8; 127];
     let mut data = [0u8; 4096];
-    unsafe { core::ptr::copy_nonoverlapping(path_address as *const u8, path.as_mut_ptr(), path_length); }
+    unsafe {
+        core::ptr::copy_nonoverlapping(path_address as *const u8, path.as_mut_ptr(), path_length);
+    }
     match crate::filesystem::shell::read_file(&path[..path_length], &mut data) {
         Ok(size) => {
-            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), output_address as *mut u8, size); }
+            unsafe {
+                core::ptr::copy_nonoverlapping(data.as_ptr(), output_address as *mut u8, size);
+            }
             size
         }
         Err("Path unavailable") => usize::MAX - 1,
@@ -544,7 +667,9 @@ fn user_read(address: usize, length: usize) -> usize {
                 uart.write_char('\r');
                 uart.write_char('\n');
                 if overflow {
-                    for byte in b"Input too long; command discarded\r\n" { uart.write_char(*byte as char); }
+                    for byte in b"Input too long; command discarded\r\n" {
+                        uart.write_char(*byte as char);
+                    }
                     return usize::MAX;
                 }
                 unsafe { (address as *mut u8).add(used).write(b'\n') };
@@ -570,14 +695,36 @@ fn user_read(address: usize, length: usize) -> usize {
 }
 
 fn user_range_readable(address: usize, length: usize) -> bool {
-    user_range_in(address, length, unsafe { symbol_addr(core::ptr::addr_of!(__user_rodata_start)) }, unsafe { symbol_addr(core::ptr::addr_of!(__user_rodata_end)) })
-        || user_range_in(address, length, unsafe { symbol_addr(core::ptr::addr_of!(__user_data_start)) }, unsafe { symbol_addr(core::ptr::addr_of!(__user_data_end)) })
-        || user_range_in(address, length, unsafe { symbol_addr(core::ptr::addr_of!(__user_stack_start)) }, unsafe { symbol_addr(core::ptr::addr_of!(__user_stack_end)) })
+    user_range_in(
+        address,
+        length,
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_rodata_start)) },
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_rodata_end)) },
+    ) || user_range_in(
+        address,
+        length,
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_data_start)) },
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_data_end)) },
+    ) || user_range_in(
+        address,
+        length,
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_stack_start)) },
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_stack_end)) },
+    )
 }
 
 fn user_range_writable(address: usize, length: usize) -> bool {
-    user_range_in(address, length, unsafe { symbol_addr(core::ptr::addr_of!(__user_data_start)) }, unsafe { symbol_addr(core::ptr::addr_of!(__user_data_end)) })
-        || user_range_in(address, length, unsafe { symbol_addr(core::ptr::addr_of!(__user_stack_start)) }, unsafe { symbol_addr(core::ptr::addr_of!(__user_stack_end)) })
+    user_range_in(
+        address,
+        length,
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_data_start)) },
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_data_end)) },
+    ) || user_range_in(
+        address,
+        length,
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_stack_start)) },
+        unsafe { symbol_addr(core::ptr::addr_of!(__user_stack_end)) },
+    )
 }
 
 fn user_range_in(address: usize, length: usize, start: usize, end: usize) -> bool {
@@ -631,21 +778,35 @@ extern "C" fn user_shell_entry() -> ! {
             if length == 0 || length > 8192 || length == usize::MAX {
                 continue;
             }
-            let len = if (line.add(length - 1)).read() == b'\n' { length - 1 } else { length };
+            let len = if (line.add(length - 1)).read() == b'\n' {
+                length - 1
+            } else {
+                length
+            };
             let mut word = 0;
-            while word < len && line.add(word).read() != b' ' { word += 1; }
+            while word < len && line.add(word).read() != b' ' {
+                word += 1;
+            }
             #[cfg(feature = "bsp_qemu_x86")]
             {
                 let mut start = word;
-                while start < len && line.add(start).read() == b' ' { start += 1; }
+                while start < len && line.add(start).read() == b' ' {
+                    start += 1;
+                }
                 let mut end = len;
-                while end > start && line.add(end - 1).read() == b' ' { end -= 1; }
+                while end > start && line.add(end - 1).read() == b' ' {
+                    end -= 1;
+                }
                 if word == 2 && len == 2 && line.read() == b'p' && line.add(1).read() == b's' {
                     user_syscall(crate::user::SYS_PROCESS_LIST, 0, 0);
                     continue;
                 }
-                if word == 4 && line.read() == b'k' && line.add(1).read() == b'i'
-                    && line.add(2).read() == b'l' && line.add(3).read() == b'l' {
+                if word == 4
+                    && line.read() == b'k'
+                    && line.add(1).read() == b'i'
+                    && line.add(2).read() == b'l'
+                    && line.add(3).read() == b'l'
+                {
                     let mut pid = 0usize;
                     let mut valid = start < end;
                     let mut index = start;
@@ -655,52 +816,100 @@ extern "C" fn user_shell_entry() -> ! {
                             valid = false;
                             break;
                         }
-                        match pid.checked_mul(10).and_then(|value| value.checked_add((byte - b'0') as usize)) {
+                        match pid
+                            .checked_mul(10)
+                            .and_then(|value| value.checked_add((byte - b'0') as usize))
+                        {
                             Some(value) => pid = value,
-                            None => { valid = false; break; }
+                            None => {
+                                valid = false;
+                                break;
+                            }
                         }
                         index += 1;
                     }
                     if !valid || pid == 0 {
-                        user_print(core::ptr::addr_of!(KILL_USAGE) as *const u8, KILL_USAGE.len());
+                        user_print(
+                            core::ptr::addr_of!(KILL_USAGE) as *const u8,
+                            KILL_USAGE.len(),
+                        );
                     } else if user_syscall(crate::user::SYS_KILL, pid, 0) == usize::MAX {
-                        user_print(core::ptr::addr_of!(KILL_FAILED) as *const u8, KILL_FAILED.len());
+                        user_print(
+                            core::ptr::addr_of!(KILL_FAILED) as *const u8,
+                            KILL_FAILED.len(),
+                        );
                     }
                     continue;
                 }
-                if word == 4 && len == 4 && line.read() == b'd' && line.add(1).read() == b'a'
-                    && line.add(2).read() == b't' && line.add(3).read() == b'e' {
+                if word == 4
+                    && len == 4
+                    && line.read() == b'd'
+                    && line.add(1).read() == b'a'
+                    && line.add(2).read() == b't'
+                    && line.add(3).read() == b'e'
+                {
                     user_syscall(crate::user::SYS_DATE, 0, 0);
                     continue;
                 }
-                if word == 5 && line.read() == b'a' && line.add(1).read() == b'g'
-                    && line.add(2).read() == b'e' && line.add(3).read() == b'n' && line.add(4).read() == b't' {
+                if word == 5
+                    && line.read() == b'a'
+                    && line.add(1).read() == b'g'
+                    && line.add(2).read() == b'e'
+                    && line.add(3).read() == b'n'
+                    && line.add(4).read() == b't'
+                {
                     super::agent_shell_commands::command(line.add(start), end - start);
                     continue;
                 }
-                if word == 3 && line.read() == b'u' && line.add(1).read() == b'd' && line.add(2).read() == b'p' {
+                if word == 3
+                    && line.read() == b'u'
+                    && line.add(1).read() == b'd'
+                    && line.add(2).read() == b'p'
+                {
                     super::network_shell::udp(line.add(start), end - start);
                     continue;
                 }
-                if word == 3 && line.read() == b'n' && line.add(1).read() == b'e' && line.add(2).read() == b't'
-                    && end - start == 6 && line.add(start).read() == b's' && line.add(start + 1).read() == b't'
-                    && line.add(start + 2).read() == b'a' && line.add(start + 3).read() == b't'
-                    && line.add(start + 4).read() == b'u' && line.add(start + 5).read() == b's' {
+                if word == 3
+                    && line.read() == b'n'
+                    && line.add(1).read() == b'e'
+                    && line.add(2).read() == b't'
+                    && end - start == 6
+                    && line.add(start).read() == b's'
+                    && line.add(start + 1).read() == b't'
+                    && line.add(start + 2).read() == b'a'
+                    && line.add(start + 3).read() == b't'
+                    && line.add(start + 4).read() == b'u'
+                    && line.add(start + 5).read() == b's'
+                {
                     super::network_shell::status();
                     continue;
                 }
-                if word == 6 && len == 6 && line.read() == b's' && line.add(1).read() == b'c'
-                    && line.add(2).read() == b'r' && line.add(3).read() == b'i'
-                    && line.add(4).read() == b'p' && line.add(5).read() == b't' {
+                if word == 6
+                    && len == 6
+                    && line.read() == b's'
+                    && line.add(1).read() == b'c'
+                    && line.add(2).read() == b'r'
+                    && line.add(3).read() == b'i'
+                    && line.add(4).read() == b'p'
+                    && line.add(5).read() == b't'
+                {
                     super::script_shell::interactive(line);
                     continue;
                 }
-                if word == 3 && line.read() == b'r' && line.add(1).read() == b'u' && line.add(2).read() == b'n' {
+                if word == 3
+                    && line.read() == b'r'
+                    && line.add(1).read() == b'u'
+                    && line.add(2).read() == b'n'
+                {
                     super::script_shell::run(line.add(start), end - start);
                     continue;
                 }
-                if word == 4 && line.read() == b'p' && line.add(1).read() == b'a'
-                    && line.add(2).read() == b't' && line.add(3).read() == b'h' {
+                if word == 4
+                    && line.read() == b'p'
+                    && line.add(1).read() == b'a'
+                    && line.add(2).read() == b't'
+                    && line.add(3).read() == b'h'
+                {
                     super::script_shell::path(line.add(start), end - start);
                     continue;
                 }
@@ -709,55 +918,134 @@ extern "C" fn user_shell_entry() -> ! {
                 SYS_LS
             } else if word == 2 && line.read() == b'c' && line.add(1).read() == b'd' {
                 SYS_CD
-            } else if word == 3 && line.read() == b'p' && line.add(1).read() == b'w' && line.add(2).read() == b'd' {
+            } else if word == 3
+                && line.read() == b'p'
+                && line.add(1).read() == b'w'
+                && line.add(2).read() == b'd'
+            {
                 SYS_PWD
-            } else if word == 3 && line.read() == b'c' && line.add(1).read() == b'a' && line.add(2).read() == b't' {
+            } else if word == 3
+                && line.read() == b'c'
+                && line.add(1).read() == b'a'
+                && line.add(2).read() == b't'
+            {
                 SYS_CAT
-            } else if word == 5 && line.read() == b'm' && line.add(1).read() == b'k' && line.add(2).read() == b'd' && line.add(3).read() == b'i' && line.add(4).read() == b'r' {
+            } else if word == 5
+                && line.read() == b'm'
+                && line.add(1).read() == b'k'
+                && line.add(2).read() == b'd'
+                && line.add(3).read() == b'i'
+                && line.add(4).read() == b'r'
+            {
                 SYS_MKDIR
-            } else if word == 6 && line.read() == b'm' && line.add(1).read() == b'k' && line.add(2).read() == b'f' && line.add(3).read() == b'i' && line.add(4).read() == b'l' && line.add(5).read() == b'e' {
+            } else if word == 6
+                && line.read() == b'm'
+                && line.add(1).read() == b'k'
+                && line.add(2).read() == b'f'
+                && line.add(3).read() == b'i'
+                && line.add(4).read() == b'l'
+                && line.add(5).read() == b'e'
+            {
                 SYS_MKFILE
-            } else if word == 9 && line.read() == b'w' && line.add(1).read() == b'r' && line.add(2).read() == b'i' && line.add(3).read() == b't' && line.add(4).read() == b'e' && line.add(5).read() == b'f' && line.add(6).read() == b'i' && line.add(7).read() == b'l' && line.add(8).read() == b'e' {
+            } else if word == 9
+                && line.read() == b'w'
+                && line.add(1).read() == b'r'
+                && line.add(2).read() == b'i'
+                && line.add(3).read() == b't'
+                && line.add(4).read() == b'e'
+                && line.add(5).read() == b'f'
+                && line.add(6).read() == b'i'
+                && line.add(7).read() == b'l'
+                && line.add(8).read() == b'e'
+            {
                 SYS_WRITEFILE
-            } else if word == 6 && line.read() == b'a' && line.add(1).read() == b'p' && line.add(2).read() == b'p' && line.add(3).read() == b'e' && line.add(4).read() == b'n' && line.add(5).read() == b'd' {
+            } else if word == 6
+                && line.read() == b'a'
+                && line.add(1).read() == b'p'
+                && line.add(2).read() == b'p'
+                && line.add(3).read() == b'e'
+                && line.add(4).read() == b'n'
+                && line.add(5).read() == b'd'
+            {
                 SYS_APPEND
             } else if word == 2 && line.read() == b'r' && line.add(1).read() == b'm' {
                 SYS_RM
-            } else if word == 5 && line.read() == b'r' && line.add(1).read() == b'm' && line.add(2).read() == b'd' && line.add(3).read() == b'i' && line.add(4).read() == b'r' {
+            } else if word == 5
+                && line.read() == b'r'
+                && line.add(1).read() == b'm'
+                && line.add(2).read() == b'd'
+                && line.add(3).read() == b'i'
+                && line.add(4).read() == b'r'
+            {
                 SYS_RMDIR
-            } else { 0 };
+            } else {
+                0
+            };
             if operation != 0 {
                 let mut start = word;
-                while start < len && line.add(start).read() == b' ' { start += 1; }
+                while start < len && line.add(start).read() == b' ' {
+                    start += 1;
+                }
                 let mut end = len;
-                while end > start && line.add(end - 1).read() == b' ' { end -= 1; }
+                while end > start && line.add(end - 1).read() == b' ' {
+                    end -= 1;
+                }
                 user_syscall(operation, line.add(start) as usize, end - start);
                 continue;
             }
             match len {
-                4 if line.read() == b'h' && line.add(1).read() == b'e' && line.add(2).read() == b'l' && line.add(3).read() == b'p' => {
+                4 if line.read() == b'h'
+                    && line.add(1).read() == b'e'
+                    && line.add(2).read() == b'l'
+                    && line.add(3).read() == b'p' =>
+                {
                     user_print(core::ptr::addr_of!(HELP) as *const u8, HELP.len());
                     #[cfg(feature = "bsp_qemu_x86")]
                     {
-                        user_print(core::ptr::addr_of!(SCRIPT_HELP) as *const u8, SCRIPT_HELP.len());
-                        user_print(core::ptr::addr_of!(AGENT_HELP) as *const u8, AGENT_HELP.len());
+                        user_print(
+                            core::ptr::addr_of!(SCRIPT_HELP) as *const u8,
+                            SCRIPT_HELP.len(),
+                        );
+                        user_print(
+                            core::ptr::addr_of!(AGENT_HELP) as *const u8,
+                            AGENT_HELP.len(),
+                        );
                         super::network_shell::help();
                     }
                 }
                 2 if line.read() == b'i' && line.add(1).read() == b'd' => {
                     user_print(core::ptr::addr_of!(ID) as *const u8, ID.len());
                 }
-                5 if line.read() == b'c' && line.add(1).read() == b'l' && line.add(2).read() == b'e' && line.add(3).read() == b'a' && line.add(4).read() == b'r' => {
+                5 if line.read() == b'c'
+                    && line.add(1).read() == b'l'
+                    && line.add(2).read() == b'e'
+                    && line.add(3).read() == b'a'
+                    && line.add(4).read() == b'r' =>
+                {
                     user_print(core::ptr::addr_of!(CLEAR) as *const u8, CLEAR.len());
                 }
-                4 if line.read() == b'e' && line.add(1).read() == b'x' && line.add(2).read() == b'i' && line.add(3).read() == b't' => {
+                4 if line.read() == b'e'
+                    && line.add(1).read() == b'x'
+                    && line.add(2).read() == b'i'
+                    && line.add(3).read() == b't' =>
+                {
                     user_print(core::ptr::addr_of!(GOODBYE) as *const u8, GOODBYE.len());
                     user_syscall(crate::user::SYS_EXIT, 0, 0);
                 }
-                4 if line.read() == b'e' && line.add(1).read() == b'c' && line.add(2).read() == b'h' && line.add(3).read() == b'o' => {
+                4 if line.read() == b'e'
+                    && line.add(1).read() == b'c'
+                    && line.add(2).read() == b'h'
+                    && line.add(3).read() == b'o' =>
+                {
                     user_print(core::ptr::addr_of!(LINE_END) as *const u8, LINE_END.len());
                 }
-                _ if len >= 5 && line.read() == b'e' && line.add(1).read() == b'c' && line.add(2).read() == b'h' && line.add(3).read() == b'o' && line.add(4).read() == b' ' => {
+                _ if len >= 5
+                    && line.read() == b'e'
+                    && line.add(1).read() == b'c'
+                    && line.add(2).read() == b'h'
+                    && line.add(3).read() == b'o'
+                    && line.add(4).read() == b' ' =>
+                {
                     user_print(line.add(5), len - 5);
                     user_print(core::ptr::addr_of!(LINE_END) as *const u8, LINE_END.len());
                 }

@@ -108,7 +108,6 @@
 //!     - On AArch64 it is implemented in `src/_arch/aarch64/cpu/kernel_aarch64_boot.s`.
 //! 2. Once finished with architectural setup, the arch code calls `kernel_init()`.
 
-
 #![allow(clippy::upper_case_acronyms)]
 #![allow(incomplete_features)]
 #![feature(abi_x86_interrupt)]

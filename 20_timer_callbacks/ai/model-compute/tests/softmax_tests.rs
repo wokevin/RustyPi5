@@ -3,7 +3,11 @@
 use model_compute::{softmax, Error};
 
 fn assert_close(actual: f32, expected: f32, tolerance: f32) {
-    let difference = if actual > expected { actual - expected } else { expected - actual };
+    let difference = if actual > expected {
+        actual - expected
+    } else {
+        expected - actual
+    };
     assert!(difference <= tolerance, "{actual} != {expected}");
 }
 
@@ -18,7 +22,9 @@ fn softmax_matches_reference_distribution_and_normalizes() {
     assert_close(probabilities.iter().sum(), 1.0, 1e-6);
 
     softmax(&[4.0, 4.0, 4.0], &mut probabilities).unwrap();
-    for probability in probabilities { assert_close(probability, 1.0 / 3.0, 1e-6); }
+    for probability in probabilities {
+        assert_close(probability, 1.0 / 3.0, 1e-6);
+    }
 }
 
 #[test]
@@ -27,7 +33,9 @@ fn softmax_is_stable_for_extreme_logits() {
     softmax(&[100.0, 101.0, 102.0], &mut probabilities).unwrap();
     let mut shifted = [0.0; 3];
     softmax(&[0.0, 1.0, 2.0], &mut shifted).unwrap();
-    for index in 0..3 { assert_close(probabilities[index], shifted[index], 1e-6); }
+    for index in 0..3 {
+        assert_close(probabilities[index], shifted[index], 1e-6);
+    }
 
     softmax(&[f32::MAX, 0.0, -f32::MAX], &mut probabilities).unwrap();
     assert_eq!(probabilities, [1.0, 0.0, 0.0]);
@@ -37,7 +45,10 @@ fn softmax_is_stable_for_extreme_logits() {
 fn softmax_rejects_bad_dimensions_and_non_finite_logits() {
     let mut probabilities = [77.0, 88.0];
     assert_eq!(softmax(&[], &mut []), Err(Error::InvalidDimensions));
-    assert_eq!(softmax(&[1.0], &mut probabilities), Err(Error::InvalidDimensions));
+    assert_eq!(
+        softmax(&[1.0], &mut probabilities),
+        Err(Error::InvalidDimensions)
+    );
     assert_eq!(
         softmax(&[0.0, f32::NAN], &mut probabilities),
         Err(Error::NonFiniteInput),

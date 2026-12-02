@@ -21,7 +21,11 @@ use crate::cpu::smp::CpuId;
 #[inline(always)]
 pub fn core_id() -> CpuId {
     #[cfg(feature = "bsp_host")]
-    { CpuId::new(0) }
+    {
+        CpuId::new(0)
+    }
     #[cfg(not(feature = "bsp_host"))]
-    { crate::bsp::cpu::current_core_id() }
+    {
+        crate::bsp::cpu::current_core_id()
+    }
 }

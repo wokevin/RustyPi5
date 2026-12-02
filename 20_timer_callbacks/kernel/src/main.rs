@@ -21,9 +21,7 @@ extern crate alloc;
 #[cfg(feature = "pi5_nvme_root")]
 mod pi5_root_console;
 
-use libkernel::{
-    bsp, cpu, driver, exception, info, memory, state, time,
-};
+use libkernel::{bsp, cpu, driver, exception, info, memory, state, time};
 
 #[cfg(not(feature = "bsp_qemu_x86"))]
 use libkernel::synchronization::{interface::Mutex, SpinLock};
@@ -54,7 +52,10 @@ const INCREMENTS_PER_CORE: u64 = 100_000;
 fn hammer_shared_counter() {
     let thread_id = cpu::smp::core_id().raw();
 
-    info!("Thread {}: starting ({} increments)", thread_id, INCREMENTS_PER_CORE);
+    info!(
+        "Thread {}: starting ({} increments)",
+        thread_id, INCREMENTS_PER_CORE
+    );
 
     for _ in 0..INCREMENTS_PER_CORE {
         SHARED_COUNTER.lock(|counter| *counter += 1);
@@ -110,12 +111,17 @@ unsafe fn kernel_init() -> ! {
                 size as usize,
             ) {
                 Ok(address) => {
-                    let bytes = core::slice::from_raw_parts(address.as_usize() as *const u8, size as usize);
+                    let bytes =
+                        core::slice::from_raw_parts(address.as_usize() as *const u8, size as usize);
                     match libkernel::device_tree::DeviceTree::parse(bytes)
-                        .and_then(|tree| tree.pcie1_dma_window()) {
+                        .and_then(|tree| tree.pcie1_dma_window())
+                    {
                         Ok(window) => window,
                         Err(error) => {
-                            libkernel::warn!("Pi 5 PCIe diagnostic: firmware DTB rejected: {:?}", error);
+                            libkernel::warn!(
+                                "Pi 5 PCIe diagnostic: firmware DTB rejected: {:?}",
+                                error
+                            );
                             None
                         }
                     }
@@ -131,7 +137,11 @@ unsafe fn kernel_init() -> ! {
     #[cfg(not(feature = "bsp_host"))]
     bsp::memory::mmu::kernel_add_mapping_records_for_precomputed();
 
-    #[cfg(all(feature = "bsp_rpi5", feature = "pi5_pcie_probe", not(feature = "pi5_nvme_root")))]
+    #[cfg(all(
+        feature = "bsp_rpi5",
+        feature = "pi5_pcie_probe",
+        not(feature = "pi5_nvme_root")
+    ))]
     if let Err(message) = bsp::driver::probe_firmware_pcie(pcie_dma_window) {
         libkernel::warn!("Pi 5 PCIe diagnostic: {}", message);
     }
@@ -180,18 +190,21 @@ unsafe fn kernel_init() -> ! {
         // Secondary cores must be released into the assembly `_start_secondary` entry point, NOT
         // directly into `kernel_init_secondary`. At release time the core starts with the MMU
         // disabled and is still executing at whatever EL the firmware/PSCI left it in; only
-        // `_start_secondary` (in `kernel_aarch64_boot.s`) performs the EL2 check, sets up a temporary physical
-        // stack, enables the MMU via `_start_rust_secondary`, and *then* jumps into
-        // `kernel_init_secondary` from virtual, post-MMU Rust code.
+        // `_start_secondary` (in `kernel_aarch64_boot.s`) performs the EL2 check, sets up a
+        // temporary physical stack, enables the MMU via `_start_rust_secondary`, and *then*
+        // jumps into `kernel_init_secondary` from virtual, post-MMU Rust code.
         extern "C" {
             fn _start_secondary();
         }
 
         let entry_point = _start_secondary as usize;
         #[cfg(target_arch = "aarch64")]
-        let entry_point = memory::mmu::try_kernel_virt_addr_to_phys_addr(
-            memory::Address::<memory::Virtual>::new(entry_point),
-        ).expect("Secondary entry point is not mapped").as_usize();
+        let entry_point =
+            memory::mmu::try_kernel_virt_addr_to_phys_addr(
+                memory::Address::<memory::Virtual>::new(entry_point),
+            )
+            .expect("Secondary entry point is not mapped")
+            .as_usize();
 
         let brought_up = cpu::smp::bring_up_all_cores(entry_point, |id| {
             bsp::memory::secondary_core_stack_top_exclusive(id).as_usize()
@@ -317,15 +330,33 @@ fn kernel_main() -> ! {
     #[cfg(feature = "bsp_qemu_x86")]
     {
         let user_cpu = bsp::cpu::user_cpu().expect("No online CPU available for users");
-        info!("CPU topology: {} discovered, {} online; CPU 0 reserved for kernel services",
-            bsp::cpu::core_count(), cpu::smp::cores().iter().filter(|cpu| cpu.is_online()).count());
+        info!(
+            "CPU topology: {} discovered, {} online; CPU 0 reserved for kernel services",
+            bsp::cpu::core_count(),
+            cpu::smp::cores()
+                .iter()
+                .filter(|cpu| cpu.is_online())
+                .count()
+        );
         for cpu in cpu::smp::cores() {
-            info!("CPU {}: APIC {}, online={}, role={}", cpu.id().raw(),
-                bsp::cpu::hardware_id_for(cpu.id()).unwrap(), cpu.is_online(),
-                if cpu.id().raw() == 0 { "kernel" } else { "user-eligible" });
+            info!(
+                "CPU {}: APIC {}, online={}, role={}",
+                cpu.id().raw(),
+                bsp::cpu::hardware_id_for(cpu.id()).unwrap(),
+                cpu.is_online(),
+                if cpu.id().raw() == 0 {
+                    "kernel"
+                } else {
+                    "user-eligible"
+                }
+            );
         }
-        let network = libkernel::network::initialize().expect("Cannot initialize protected networking");
-        info!("Kernel remains on CPU 0; launching user shell on CPU {}", user_cpu.raw());
+        let network =
+            libkernel::network::initialize().expect("Cannot initialize protected networking");
+        info!(
+            "Kernel remains on CPU 0; launching user shell on CPU {}",
+            user_cpu.raw()
+        );
         bsp::user::launch_on(user_cpu).expect("Cannot launch user shell on secondary CPU");
         cpu::kernel_worker::run(network);
     }

@@ -9,7 +9,9 @@ impl Source for Sequential<'_> {
     type Error = &'static str;
 
     fn read_exact(&mut self, out: &mut [u8]) -> Result<(), Self::Error> {
-        if self.0.len() < out.len() { return Err("truncated"); }
+        if self.0.len() < out.len() {
+            return Err("truncated");
+        }
         out.copy_from_slice(&self.0[..out.len()]);
         self.0 = &self.0[out.len()..];
         Ok(())
@@ -25,11 +27,15 @@ struct Model<'a> {
 impl ModelSource for Model<'_> {
     type Error = &'static str;
 
-    fn len(&self) -> u64 { self.bytes.len() as u64 }
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
 
     fn read_exact_at(&mut self, offset: u64, out: &mut [u8]) -> Result<(), Self::Error> {
         self.reads += 1;
-        if self.fail_at == Some(self.reads) { return Err("read failure"); }
+        if self.fail_at == Some(self.reads) {
+            return Err("read failure");
+        }
         let start = usize::try_from(offset).map_err(|_| "offset")?;
         let end = start.checked_add(out.len()).ok_or("offset")?;
         let data = self.bytes.get(start..end).ok_or("truncated")?;
@@ -40,7 +46,11 @@ impl ModelSource for Model<'_> {
 
 #[test]
 fn source_empty_matches_length() {
-    let mut model = Model { bytes: &[], reads: 0, fail_at: None };
+    let mut model = Model {
+        bytes: &[],
+        reads: 0,
+        fail_at: None,
+    };
     assert!(model.is_empty());
     model.bytes = b"x";
     assert!(!model.is_empty());
@@ -73,7 +83,8 @@ fn descriptor(bytes: &[u8]) -> (u64, u32, u64) {
         assert_eq!(tensor.name, "weight");
         assert_eq!(tensor.dimensions, &[32, 2]);
         result = Some((tensor.kind, tensor.offset));
-    }).unwrap();
+    })
+    .unwrap();
     let (kind, offset) = result.unwrap();
     (data_offset, kind, offset)
 }
@@ -90,11 +101,28 @@ fn inspected_gguf_matrices_are_read_one_row_at_a_time() {
         rows[block + 2..].fill(row2);
         let bytes = file(kind, &rows);
         let (data_offset, kind, offset) = descriptor(&bytes);
-        let tensor = Tensor { name: "weight", dimensions: &[32, 2], kind, offset };
-        let mut source = Model { bytes: &bytes, reads: 0, fail_at: None };
+        let tensor = Tensor {
+            name: "weight",
+            dimensions: &[32, 2],
+            kind,
+            offset,
+        };
+        let mut source = Model {
+            bytes: &bytes,
+            reads: 0,
+            fail_at: None,
+        };
         let mut output = [0.0; 2];
         let mut scratch = vec![0; block];
-        matvec_tensor(&mut source, data_offset, &tensor, &[1.0; 32], &mut output, &mut scratch).unwrap();
+        matvec_tensor(
+            &mut source,
+            data_offset,
+            &tensor,
+            &[1.0; 32],
+            &mut output,
+            &mut scratch,
+        )
+        .unwrap();
         assert_eq!(output, expected);
         assert_eq!(source.reads, 2);
     }
@@ -104,22 +132,112 @@ fn inspected_gguf_matrices_are_read_one_row_at_a_time() {
 fn preflight_rejects_bad_descriptors_without_reading_or_writing() {
     let bytes = file(2, &[0; 36]);
     let (data_offset, _, _) = descriptor(&bytes);
-    let mut source = Model { bytes: &bytes, reads: 0, fail_at: None };
+    let mut source = Model {
+        bytes: &bytes,
+        reads: 0,
+        fail_at: None,
+    };
     let mut output = [7.0, 9.0];
     let mut scratch = [0; 18];
     let input = [1.0; 32];
-    let unsupported = Tensor { name: "x", dimensions: &[32, 2], kind: 12, offset: 32 };
-    assert_eq!(matvec_tensor(&mut source, data_offset, &unsupported, &input, &mut output, &mut scratch), Err(TensorError::UnsupportedType(12)));
-    let bad_shape = Tensor { name: "x", dimensions: &[32, 3], kind: 2, offset: 32 };
-    assert_eq!(matvec_tensor(&mut source, data_offset, &bad_shape, &input, &mut output, &mut scratch), Err(TensorError::InvalidDimensions));
-    let valid = Tensor { name: "x", dimensions: &[32, 2], kind: 2, offset: 32 };
-    assert_eq!(matvec_tensor(&mut source, data_offset, &valid, &input, &mut output, &mut scratch[..17]), Err(TensorError::ScratchTooSmall));
-    let mut bad_input = input; bad_input[0] = f32::NAN;
-    assert_eq!(matvec_tensor(&mut source, data_offset, &valid, &bad_input, &mut output, &mut scratch), Err(TensorError::NonFiniteInput));
-    let truncated = Tensor { name: "x", dimensions: &[32, 2], kind: 2, offset: 64 };
-    assert_eq!(matvec_tensor(&mut source, data_offset, &truncated, &input, &mut output, &mut scratch), Err(TensorError::TensorOutOfBounds));
-    let overflow = Tensor { name: "x", dimensions: &[32, 2], kind: 2, offset: u64::MAX };
-    assert_eq!(matvec_tensor(&mut source, data_offset, &overflow, &input, &mut output, &mut scratch), Err(TensorError::SizeOverflow));
+    let unsupported = Tensor {
+        name: "x",
+        dimensions: &[32, 2],
+        kind: 12,
+        offset: 32,
+    };
+    assert_eq!(
+        matvec_tensor(
+            &mut source,
+            data_offset,
+            &unsupported,
+            &input,
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::UnsupportedType(12))
+    );
+    let bad_shape = Tensor {
+        name: "x",
+        dimensions: &[32, 3],
+        kind: 2,
+        offset: 32,
+    };
+    assert_eq!(
+        matvec_tensor(
+            &mut source,
+            data_offset,
+            &bad_shape,
+            &input,
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::InvalidDimensions)
+    );
+    let valid = Tensor {
+        name: "x",
+        dimensions: &[32, 2],
+        kind: 2,
+        offset: 32,
+    };
+    assert_eq!(
+        matvec_tensor(
+            &mut source,
+            data_offset,
+            &valid,
+            &input,
+            &mut output,
+            &mut scratch[..17]
+        ),
+        Err(TensorError::ScratchTooSmall)
+    );
+    let mut bad_input = input;
+    bad_input[0] = f32::NAN;
+    assert_eq!(
+        matvec_tensor(
+            &mut source,
+            data_offset,
+            &valid,
+            &bad_input,
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::NonFiniteInput)
+    );
+    let truncated = Tensor {
+        name: "x",
+        dimensions: &[32, 2],
+        kind: 2,
+        offset: 64,
+    };
+    assert_eq!(
+        matvec_tensor(
+            &mut source,
+            data_offset,
+            &truncated,
+            &input,
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::TensorOutOfBounds)
+    );
+    let overflow = Tensor {
+        name: "x",
+        dimensions: &[32, 2],
+        kind: 2,
+        offset: u64::MAX,
+    };
+    assert_eq!(
+        matvec_tensor(
+            &mut source,
+            data_offset,
+            &overflow,
+            &input,
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::SizeOverflow)
+    );
     assert_eq!(source.reads, 0);
     assert_eq!(output, [7.0, 9.0]);
 }
@@ -131,16 +249,49 @@ fn later_read_or_invalid_scale_preserves_unfinished_rows() {
     rows[18..20].copy_from_slice(&0x3c00u16.to_le_bytes());
     let mut bytes = file(2, &rows);
     let (data_offset, kind, offset) = descriptor(&bytes);
-    let tensor = Tensor { name: "weight", dimensions: &[32, 2], kind, offset };
+    let tensor = Tensor {
+        name: "weight",
+        dimensions: &[32, 2],
+        kind,
+        offset,
+    };
     let mut scratch = [0; 18];
     let mut output = [7.0, 9.0];
-    let mut source = Model { bytes: &bytes, reads: 0, fail_at: Some(2) };
-    assert_eq!(matvec_tensor(&mut source, data_offset, &tensor, &[1.0; 32], &mut output, &mut scratch), Err(TensorError::Source("read failure")));
+    let mut source = Model {
+        bytes: &bytes,
+        reads: 0,
+        fail_at: Some(2),
+    };
+    assert_eq!(
+        matvec_tensor(
+            &mut source,
+            data_offset,
+            &tensor,
+            &[1.0; 32],
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::Source("read failure"))
+    );
     assert_eq!(output, [32.0, 9.0]);
     let second_scale = (data_offset + offset + 18) as usize;
     bytes[second_scale..second_scale + 2].copy_from_slice(&0x7c00u16.to_le_bytes());
-    let mut source = Model { bytes: &bytes, reads: 0, fail_at: None };
+    let mut source = Model {
+        bytes: &bytes,
+        reads: 0,
+        fail_at: None,
+    };
     output = [7.0, 9.0];
-    assert_eq!(matvec_tensor(&mut source, data_offset, &tensor, &[1.0; 32], &mut output, &mut scratch), Err(TensorError::NonFiniteInput));
+    assert_eq!(
+        matvec_tensor(
+            &mut source,
+            data_offset,
+            &tensor,
+            &[1.0; 32],
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::NonFiniteInput)
+    );
     assert_eq!(output, [32.0, 9.0]);
 }

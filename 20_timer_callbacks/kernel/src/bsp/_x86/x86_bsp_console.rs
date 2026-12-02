@@ -14,16 +14,16 @@
 //!
 //! Until a working output mechanism is implemented for this BSP (e.g. relaying through
 //! `EFI_SERIAL_IO_PROTOCOL` while boot services are still active, like
-//! `Shims/hyperv-shim/src/hyperv_shim_main.rs` does, or a synthetic/paravirtualized Hyper-V console), this
-//! driver is a deliberate no-op stub: it implements the same `console::interface` as a real UART
-//! so callers don't need `#[cfg]`-gating, but it does not touch any I/O port and therefore cannot
-//! fault the guest.
+//! `Shims/hyperv-shim/src/hyperv_shim_main.rs` does, or a synthetic/paravirtualized Hyper-V
+//! console), this driver is a deliberate no-op stub: it implements the same `console::interface` as
+//! a real UART so callers don't need `#[cfg]`-gating, but it does not touch any I/O port and
+//! therefore cannot fault the guest.
 //!
 //! # TODO
 //!
-//! - Implement a real output path once one is confirmed not to fault on this Hyper-V
-//!   configuration (candidates: a paravirtualized/synthetic console device, or framebuffer text
-//!   output via the UEFI GOP handed off before `ExitBootServices()`).
+//! - Implement a real output path once one is confirmed not to fault on this Hyper-V configuration
+//!   (candidates: a paravirtualized/synthetic console device, or framebuffer text output via the
+//!   UEFI GOP handed off before `ExitBootServices()`).
 //!
 //! With the `qemu` feature, output is mirrored to QEMU's emulated 16550 COM1 and a
 //! scrolling GOP framebuffer text console instead of the Hyper-V stub.
@@ -242,15 +242,69 @@ impl Keyboard {
                 0x0E => b'\x08',
                 0x1C => b'\n',
                 0x39 => b' ',
-                0x1A => if shifted { b'{' } else { b'[' },
-                0x1B => if shifted { b'}' } else { b']' },
-                0x27 => if shifted { b':' } else { b';' },
-                0x28 => if shifted { b'"' } else { b'\'' },
-                0x29 => if shifted { b'~' } else { b'`' },
-                0x2B => if shifted { b'|' } else { b'\\' },
-                0x33 => if shifted { b'<' } else { b',' },
-                0x34 => if shifted { b'>' } else { b'.' },
-                0x35 => if shifted { b'?' } else { b'/' },
+                0x1A => {
+                    if shifted {
+                        b'{'
+                    } else {
+                        b'['
+                    }
+                }
+                0x1B => {
+                    if shifted {
+                        b'}'
+                    } else {
+                        b']'
+                    }
+                }
+                0x27 => {
+                    if shifted {
+                        b':'
+                    } else {
+                        b';'
+                    }
+                }
+                0x28 => {
+                    if shifted {
+                        b'"'
+                    } else {
+                        b'\''
+                    }
+                }
+                0x29 => {
+                    if shifted {
+                        b'~'
+                    } else {
+                        b'`'
+                    }
+                }
+                0x2B => {
+                    if shifted {
+                        b'|'
+                    } else {
+                        b'\\'
+                    }
+                }
+                0x33 => {
+                    if shifted {
+                        b'<'
+                    } else {
+                        b','
+                    }
+                }
+                0x34 => {
+                    if shifted {
+                        b'>'
+                    } else {
+                        b'.'
+                    }
+                }
+                0x35 => {
+                    if shifted {
+                        b'?'
+                    } else {
+                        b'/'
+                    }
+                }
                 _ => continue,
             };
             return Some(if byte.is_ascii_lowercase() && (shifted ^ self.caps_lock) {

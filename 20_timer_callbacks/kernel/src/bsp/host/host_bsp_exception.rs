@@ -6,8 +6,10 @@
 
 /// Asynchronous exception handling.
 pub mod asynchronous {
-    use crate::exception::asynchronous::{interface, IRQContext, IRQHandlerDescriptor};
-    use crate::synchronization::{interface::ReadWriteEx, InitStateLock};
+    use crate::{
+        exception::asynchronous::{interface, IRQContext, IRQHandlerDescriptor},
+        synchronization::{interface::ReadWriteEx, InitStateLock},
+    };
     use core::fmt;
 
     //--------------------------------------------------------------------------------------------------
@@ -73,8 +75,9 @@ pub mod asynchronous {
         }
 
         fn handle_pending_irqs<'irq_context>(&'irq_context self, _ic: &IRQContext<'irq_context>) {
-            // No-op: host drivers invoke their handlers directly (see `_arch/x86_64/kernel_x86_64_time.rs`)
-            // rather than through a real interrupt vector.
+            // No-op: host drivers invoke their handlers directly (see
+            // `_arch/x86_64/kernel_x86_64_time.rs`) rather than through a real
+            // interrupt vector.
         }
     }
 
@@ -91,8 +94,8 @@ pub mod asynchronous {
         use super::IRQNumber;
 
         /// Placeholder timer IRQ number — unused on host, since the host timer stub in
-        /// `_arch/x86_64/kernel_x86_64_time.rs` bypasses the IRQ manager entirely and calls the timer's
-        /// handler directly from a background thread.
+        /// `_arch/x86_64/kernel_x86_64_time.rs` bypasses the IRQ manager entirely and calls the
+        /// timer's handler directly from a background thread.
         pub const ARM_NS_PHYSICAL_TIMER: IRQNumber = IRQNumber::new(0);
     }
 }

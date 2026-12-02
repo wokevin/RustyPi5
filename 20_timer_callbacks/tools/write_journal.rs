@@ -75,16 +75,24 @@ impl Journal {
     /// header sector followed by four reserved data sectors. Call [`recover`](Self::recover)
     /// before the first [`commit`](Self::commit).
     pub fn new(disk: &impl Disk, start: u64, end: u64, journal: u64) -> Result<Self, &'static str> {
-        let journal_end = journal.checked_add(1 + MAX_ENTRIES as u64).ok_or("Journal bounds overflow")?;
+        let journal_end = journal
+            .checked_add(1 + MAX_ENTRIES as u64)
+            .ok_or("Journal bounds overflow")?;
         if start >= end || end > disk.sectors() || journal < start || journal_end > end {
             return Err("Invalid journal or partition bounds");
         }
-        Ok(Self { start, end, journal, ready: false })
+        Ok(Self {
+            start,
+            end,
+            journal,
+            ready: false,
+        })
     }
 
     /// Exclude out-of-partition sectors and the complete journal reservation.
     fn target_valid(&self, sector: u64) -> bool {
-        sector >= self.start && sector < self.end
+        sector >= self.start
+            && sector < self.end
             && (sector < self.journal || sector >= self.journal + 1 + MAX_ENTRIES as u64)
     }
 
@@ -110,7 +118,9 @@ impl Journal {
         }
         for (index, change) in changes.iter().enumerate() {
             if !self.target_valid(change.sector)
-                || changes[..index].iter().any(|other| other.sector == change.sector)
+                || changes[..index]
+                    .iter()
+                    .any(|other| other.sector == change.sector)
             {
                 return Err("Invalid or duplicate transaction target");
             }
@@ -162,11 +172,30 @@ impl Journal {
         if &header[..8] != MAGIC || count == 0 || count > MAX_ENTRIES || crc(&header) != checksum {
             return Err("Invalid journal header");
         }
-        let mut changes = [Change { sector: 0, data: [0; SECTOR_SIZE] }, Change { sector: 0, data: [0; SECTOR_SIZE] }, Change { sector: 0, data: [0; SECTOR_SIZE] }, Change { sector: 0, data: [0; SECTOR_SIZE] }];
+        let mut changes = [
+            Change {
+                sector: 0,
+                data: [0; SECTOR_SIZE],
+            },
+            Change {
+                sector: 0,
+                data: [0; SECTOR_SIZE],
+            },
+            Change {
+                sector: 0,
+                data: [0; SECTOR_SIZE],
+            },
+            Change {
+                sector: 0,
+                data: [0; SECTOR_SIZE],
+            },
+        ];
         for index in 0..count {
             let entry = 16 + index * 16;
             let sector = u64_at(&header, entry);
-            if !self.target_valid(sector) || changes[..index].iter().any(|other| other.sector == sector) {
+            if !self.target_valid(sector)
+                || changes[..index].iter().any(|other| other.sector == sector)
+            {
                 return Err("Invalid journal target");
             }
             changes[index].sector = sector;

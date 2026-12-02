@@ -39,7 +39,9 @@ impl<S: NvmeSession> BlockDevice for SessionDevice<'_, S> {
         Ok(DeviceIdentity { serial, namespace })
     }
 
-    fn sectors(&self) -> u64 { self.session.sectors() }
+    fn sectors(&self) -> u64 {
+        self.session.sectors()
+    }
 
     fn read_sector(&mut self, sector: u64, output: &mut [u8; 512]) -> Result<(), &'static str> {
         self.session.read_sector(sector, output)
@@ -49,7 +51,9 @@ impl<S: NvmeSession> BlockDevice for SessionDevice<'_, S> {
         self.session.write_sector(sector, data)
     }
 
-    fn flush(&mut self) -> Result<(), &'static str> { self.session.flush() }
+    fn flush(&mut self) -> Result<(), &'static str> {
+        self.session.flush()
+    }
 }
 
 #[cfg(all(feature = "pi5-nvme", target_arch = "aarch64"))]
@@ -58,7 +62,9 @@ impl NvmeSession for libkernel::bsp::driver::NvmeDeviceSession<'_> {
         libkernel::bsp::driver::NvmeDeviceSession::refresh_identity(self)
     }
 
-    fn sectors(&self) -> u64 { libkernel::bsp::driver::NvmeDeviceSession::sectors(self) }
+    fn sectors(&self) -> u64 {
+        libkernel::bsp::driver::NvmeDeviceSession::sectors(self)
+    }
 
     fn read_sector(&mut self, sector: u64, output: &mut [u8; 512]) -> Result<(), &'static str> {
         libkernel::bsp::driver::NvmeDeviceSession::read_sector(self, sector, output)

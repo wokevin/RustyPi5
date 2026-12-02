@@ -39,11 +39,11 @@ pub mod interface {
         ///
         /// # Safety
         ///
-        /// - The caller must select attributes appropriate for the physical memory and
-        ///   ensure the mapping and its use preserve Rust's ownership requirements.
-        /// - Implementations need not prevent aliases. The caller must account for
-        ///   any existing mappings of the same physical memory and coordinate any
-        ///   required translation-cache synchronization.
+        /// - The caller must select attributes appropriate for the physical memory and ensure the
+        ///   mapping and its use preserve Rust's ownership requirements.
+        /// - Implementations need not prevent aliases. The caller must account for any existing
+        ///   mappings of the same physical memory and coordinate any required translation-cache
+        ///   synchronization.
         unsafe fn map_at(
             &mut self,
             virt_region: &MemoryRegion<Virtual>,

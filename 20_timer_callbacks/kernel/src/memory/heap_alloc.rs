@@ -4,18 +4,17 @@
 
 //! Heap allocation.
 
-use crate::{
-    backtrace, common, debug, info,
-    memory::{Address, Virtual},
-    synchronization,
-    warn,
-};
+#[cfg(not(feature = "bsp_host"))]
+use crate::bsp;
 #[cfg(not(feature = "bsp_qemu_x86"))]
 use crate::synchronization::IRQSafeNullLock as HeapLock;
 #[cfg(feature = "bsp_qemu_x86")]
 use crate::synchronization::SpinLock as HeapLock;
-#[cfg(not(feature = "bsp_host"))]
-use crate::bsp;
+use crate::{
+    backtrace, common, debug, info,
+    memory::{Address, Virtual},
+    synchronization, warn,
+};
 use alloc::alloc::{GlobalAlloc, Layout};
 use core::sync::atomic::{AtomicBool, Ordering};
 use linked_list_allocator::Heap as LinkedListHeap;
@@ -157,9 +156,9 @@ pub fn kernel_init_heap_allocator() {
         const HOST_HEAP_SIZE: usize = 1024 * 1024;
         static mut HOST_HEAP: [u8; HOST_HEAP_SIZE] = [0; HOST_HEAP_SIZE];
 
-        KERNEL_HEAP_ALLOCATOR.inner.lock(|inner| unsafe {
-            inner.init(HOST_HEAP.as_mut_ptr(), HOST_HEAP_SIZE)
-        });
+        KERNEL_HEAP_ALLOCATOR
+            .inner
+            .lock(|inner| unsafe { inner.init(HOST_HEAP.as_mut_ptr(), HOST_HEAP_SIZE) });
     }
 
     #[cfg(not(feature = "bsp_host"))]

@@ -22,7 +22,9 @@ fn cache_line_size() -> Result<usize, &'static str> {
         );
     }
     let dminline = ((ctr >> 16) & 0xf) as u32;
-    let line_size = 4usize.checked_shl(dminline).ok_or("Invalid D-cache line size")?;
+    let line_size = 4usize
+        .checked_shl(dminline)
+        .ok_or("Invalid D-cache line size")?;
     if line_size < 16 || !line_size.is_power_of_two() {
         return Err("Unsupported D-cache line size");
     }

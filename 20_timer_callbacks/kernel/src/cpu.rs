@@ -15,10 +15,10 @@ mod arch_cpu;
 #[path = "cpu/kernel_boot.rs"]
 mod boot;
 
-pub mod smp;
-pub mod topology;
 #[cfg(feature = "bsp_qemu_x86")]
 pub mod kernel_worker;
+pub mod smp;
+pub mod topology;
 #[cfg(feature = "bsp_qemu_x86")]
 pub mod work_queue;
 

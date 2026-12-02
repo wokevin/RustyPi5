@@ -29,14 +29,29 @@ impl<'a, D: SectorRead> FileModelSource<'a, D> {
     ) -> Result<Self, &'static str> {
         let inode = filesystem.lookup(disk, cwd, path, user)?;
         let length = filesystem.file_size(disk, inode, user)?;
-        Ok(Self { filesystem, disk, inode, user, length, position: 0 })
+        Ok(Self {
+            filesystem,
+            disk,
+            inode,
+            user,
+            length,
+            position: 0,
+        })
     }
 
     fn read_at(&mut self, offset: u64, out: &mut [u8]) -> Result<(), &'static str> {
-        let end = offset.checked_add(out.len() as u64).ok_or("Model read offset overflow")?;
-        if end > self.length { return Err("Model read past end of file"); }
-        let count = self.filesystem.read_file_at(self.disk, self.inode, self.user, offset, out)?;
-        if count != out.len() { return Err("Model file changed or short read"); }
+        let end = offset
+            .checked_add(out.len() as u64)
+            .ok_or("Model read offset overflow")?;
+        if end > self.length {
+            return Err("Model read past end of file");
+        }
+        let count = self
+            .filesystem
+            .read_file_at(self.disk, self.inode, self.user, offset, out)?;
+        if count != out.len() {
+            return Err("Model file changed or short read");
+        }
         Ok(())
     }
 }
@@ -54,7 +69,9 @@ impl<D: SectorRead> model_format::Source for FileModelSource<'_, D> {
 impl<D: SectorRead> model_compute::ModelSource for FileModelSource<'_, D> {
     type Error = &'static str;
 
-    fn len(&self) -> u64 { self.length }
+    fn len(&self) -> u64 {
+        self.length
+    }
 
     fn read_exact_at(&mut self, offset: u64, out: &mut [u8]) -> Result<(), Self::Error> {
         self.read_at(offset, out)

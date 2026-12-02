@@ -48,19 +48,33 @@ pub(crate) fn namespace_identifiers(data: &[u8]) -> Result<([u8; 16], [u8; 8]), 
 /// command-set identity, media contents, accessibility, or atomicity; callers
 /// must establish those separately before issuing I/O.
 pub(crate) fn parse_namespace(data: &[u8]) -> Result<Namespace, NamespaceError> {
-    if data.len() != 4096 { return Err(NamespaceError::InvalidLength); }
+    if data.len() != 4096 {
+        return Err(NamespaceError::InvalidLength);
+    }
     let size = u64::from_le_bytes(data[0..8].try_into().unwrap());
     let capacity = u64::from_le_bytes(data[8..16].try_into().unwrap());
     let used = u64::from_le_bytes(data[16..24].try_into().unwrap());
-    if size == 0 { return Err(NamespaceError::Inactive); }
-    if capacity > size || used > capacity { return Err(NamespaceError::InvalidCapacity); }
+    if size == 0 {
+        return Err(NamespaceError::Inactive);
+    }
+    if capacity > size || used > capacity {
+        return Err(NamespaceError::InvalidCapacity);
+    }
     let formats = data[25];
     let selected = (data[26] & 0x0f) | ((data[26] & 0x60) >> 1);
-    if formats > 63 || selected > formats { return Err(NamespaceError::InvalidFormat); }
+    if formats > 63 || selected > formats {
+        return Err(NamespaceError::InvalidFormat);
+    }
     let format = 128 + usize::from(selected) * 4;
     let metadata_size = u16::from_le_bytes([data[format], data[format + 1]]);
-    if metadata_size != 0 { return Err(NamespaceError::UnsupportedMetadata); }
-    if data[29] & 0x07 != 0 { return Err(NamespaceError::UnsupportedProtection); }
-    if data[format + 2] != 9 { return Err(NamespaceError::UnsupportedBlockSize); }
+    if metadata_size != 0 {
+        return Err(NamespaceError::UnsupportedMetadata);
+    }
+    if data[29] & 0x07 != 0 {
+        return Err(NamespaceError::UnsupportedProtection);
+    }
+    if data[format + 2] != 9 {
+        return Err(NamespaceError::UnsupportedBlockSize);
+    }
     Ok(Namespace { sectors: size })
 }

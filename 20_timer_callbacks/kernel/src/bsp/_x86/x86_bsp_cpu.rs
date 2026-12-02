@@ -117,7 +117,9 @@ pub fn core_count() -> usize {
 /// - Must only be called once, by the boot core, before any secondary core is released.
 /// - Physical memory must currently be identity-mapped (true during this bring-up phase).
 pub unsafe fn discover_cores() -> Result<(), &'static str> {
-    if DISCOVERED.load(Ordering::Acquire) { return Err("CPU discovery already completed"); }
+    if DISCOVERED.load(Ordering::Acquire) {
+        return Err("CPU discovery already completed");
+    }
     let mut topology = crate::cpu::topology::Topology::<MAX_CORES>::new(hardware_apic_id()?);
     super::acpi::for_each_enabled_apic(|id, enabled| topology.add(id, enabled))?;
     let topology = topology.finish()?;
@@ -133,14 +135,18 @@ pub unsafe fn discover_cores() -> Result<(), &'static str> {
 /// xAPIC hardware identity. x2APIC mode is rejected rather than truncating an ID.
 pub fn hardware_apic_id() -> Result<u8, &'static str> {
     let features = unsafe { core::arch::x86_64::__cpuid(1) };
-    if features.edx & (1 << 9) == 0 { return Err("CPU has no local APIC"); }
+    if features.edx & (1 << 9) == 0 {
+        return Err("CPU has no local APIC");
+    }
     let low: u32;
     let high: u32;
     unsafe {
         core::arch::asm!("rdmsr", in("ecx") 0x1bu32, out("eax") low, out("edx") high,
             options(nostack, preserves_flags));
     }
-    if low & (1 << 10) != 0 { return Err("x2APIC mode is not supported yet"); }
+    if low & (1 << 10) != 0 {
+        return Err("x2APIC mode is not supported yet");
+    }
     if low & (1 << 11) == 0 || (low & 0xffff_f000) != 0xfee0_0000 || high != 0 {
         return Err("Unsupported or disabled local APIC mapping");
     }
@@ -153,26 +159,41 @@ pub fn hardware_apic_id() -> Result<u8, &'static str> {
 /// was not discovered.
 pub fn current_core_id() -> CpuId {
     let hardware = hardware_apic_id().expect("Cannot identify executing CPU");
-    assert!(DISCOVERED.load(Ordering::Acquire), "CPU topology not initialized");
-    let index = (0..core_count()).find(|&index| unsafe { APIC_IDS[index] == hardware })
+    assert!(
+        DISCOVERED.load(Ordering::Acquire),
+        "CPU topology not initialized"
+    );
+    let index = (0..core_count())
+        .find(|&index| unsafe { APIC_IDS[index] == hardware })
         .expect("Executing CPU not in discovered topology");
     CpuId::new(index as u64)
 }
 
 /// Translate a logical CPU ID to its discovered APIC ID, if present.
-pub fn hardware_id_for(id: CpuId) -> Option<u8> { apic_id_for(id) }
+pub fn hardware_id_for(id: CpuId) -> Option<u8> {
+    apic_id_for(id)
+}
 
 /// Choose an online secondary CPU for the demo shell, reserving CPU 0.
 pub fn user_cpu() -> Result<CpuId, &'static str> {
-    crate::cpu::topology::select_user_cpu(cores().iter().map(|cpu| (cpu.id().raw() as usize, cpu.is_online())))
-        .map(|index| CpuId::new(index as u64))
+    crate::cpu::topology::select_user_cpu(
+        cores()
+            .iter()
+            .map(|cpu| (cpu.id().raw() as usize, cpu.is_online())),
+    )
+    .map(|index| CpuId::new(index as u64))
 }
 
 /// Panic if the current CPU is offline or reserved for kernel work.
 pub fn assert_user_cpu() {
     let id = current_core_id();
-    assert!(crate::cpu::topology::user_eligible(id.raw() as usize, cores()[id.raw() as usize].is_online()),
-        "User execution attempted on reserved kernel CPU or offline CPU");
+    assert!(
+        crate::cpu::topology::user_eligible(
+            id.raw() as usize,
+            cores()[id.raw() as usize].is_online()
+        ),
+        "User execution attempted on reserved kernel CPU or offline CPU"
+    );
 }
 
 /// Return this board's secondary-core release mechanism.

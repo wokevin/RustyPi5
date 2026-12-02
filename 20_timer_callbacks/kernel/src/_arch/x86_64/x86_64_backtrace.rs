@@ -22,7 +22,7 @@ use crate::backtrace::BacktraceItem;
 /// Host/x86_64 builds do not implement frame-pointer walking yet, so this always reports "no
 /// valid stack frame found".
 pub fn backtrace(f: impl FnOnce(Option<&mut dyn Iterator<Item = BacktraceItem>>)) {
-	f(None)
+    f(None)
 }
 
 //--------------------------------------------------------------------------------------------------

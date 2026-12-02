@@ -11,10 +11,16 @@ macro_rules! text {
     };
 }
 text!(HELP, b"net status | udp <IPv4> <port> <message>\r\n");
-text!(UP, b"network: enabled; local firewall default deny; UDP 10.0.2.2:8081 allowed\r\n");
+text!(
+    UP,
+    b"network: enabled; local firewall default deny; UDP 10.0.2.2:8081 allowed\r\n"
+);
 text!(DOWN, b"network: disabled\r\n");
 text!(DENIED, b"udp: denied by local firewall\r\n");
-text!(INVALID, b"udp: usage: udp <IPv4> <port> <message> (1-96 printable bytes)\r\n");
+text!(
+    INVALID,
+    b"udp: usage: udp <IPv4> <port> <message> (1-96 printable bytes)\r\n"
+);
 text!(BUSY, b"udp: another request is in progress\r\n");
 text!(TIMEOUT, b"udp: timed out\r\n");
 text!(FAILED, b"udp: network request failed\r\n");
@@ -22,7 +28,9 @@ text!(REPLY, b"reply: ");
 text!(NEWLINE, b"\r\n");
 
 #[link_section = ".user_text"]
-unsafe fn emit(bytes: &'static [u8]) { user::user_print(bytes.as_ptr(), bytes.len()); }
+unsafe fn emit(bytes: &'static [u8]) {
+    user::user_print(bytes.as_ptr(), bytes.len());
+}
 
 /// Display the network command syntax.
 ///
@@ -31,7 +39,9 @@ unsafe fn emit(bytes: &'static [u8]) { user::user_print(bytes.as_ptr(), bytes.le
 /// The caller must be executing in the configured ring-3 shell context with
 /// the syscall gate and user-visible static data mapped.
 #[link_section = ".user_text"]
-pub unsafe fn help() { emit(&HELP); }
+pub unsafe fn help() {
+    emit(&HELP);
+}
 
 /// Report whether the kernel network service accepts requests.
 ///
@@ -40,8 +50,11 @@ pub unsafe fn help() { emit(&HELP); }
 /// The configured ring-3 shell mappings and syscall gate must be active.
 #[link_section = ".user_text"]
 pub unsafe fn status() {
-    if user::user_syscall(user::SYS_NET_STATUS, 0, 0) == 1 { emit(&UP); }
-    else { emit(&DOWN); }
+    if user::user_syscall(user::SYS_NET_STATUS, 0, 0) == 1 {
+        emit(&UP);
+    } else {
+        emit(&DOWN);
+    }
 }
 
 /// Submit one UDP echo request and poll until its mailbox result is available.
@@ -56,7 +69,9 @@ pub unsafe fn udp(input: *const u8, length: usize) {
     if result == 0 {
         loop {
             result = user::user_syscall(user::SYS_NET_RESULT, 0, 0);
-            if result != 0 { break; }
+            if result != 0 {
+                break;
+            }
             core::arch::asm!("pause", options(nomem, nostack, preserves_flags));
         }
     }
@@ -65,7 +80,9 @@ pub unsafe fn udp(input: *const u8, length: usize) {
             let mut index = 0;
             let mut spaces = 0;
             while index < length && spaces < 2 {
-                if input.add(index).read() == b' ' { spaces += 1; }
+                if input.add(index).read() == b' ' {
+                    spaces += 1;
+                }
                 index += 1;
             }
             emit(&REPLY);

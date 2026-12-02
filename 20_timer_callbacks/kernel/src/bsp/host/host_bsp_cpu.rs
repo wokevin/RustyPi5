@@ -15,16 +15,16 @@ use crate::cpu::smp::{Cpu, CpuId, SmpReleaseError, SmpReleaseMethod};
 struct HostSmpRelease;
 
 impl SmpReleaseMethod for HostSmpRelease {
-	unsafe fn release_core(
-		&self,
-		_id: CpuId,
-		_entry_point: usize,
-		_stack_top: usize,
-	) -> Result<(), SmpReleaseError> {
-		Err(SmpReleaseError::MechanismFailed(
-			"Host builds are single-core; secondary core release is not supported",
-		))
-	}
+    unsafe fn release_core(
+        &self,
+        _id: CpuId,
+        _entry_point: usize,
+        _stack_top: usize,
+    ) -> Result<(), SmpReleaseError> {
+        Err(SmpReleaseError::MechanismFailed(
+            "Host builds are single-core; secondary core release is not supported",
+        ))
+    }
 }
 
 static HOST_SMP_RELEASE: HostSmpRelease = HostSmpRelease;

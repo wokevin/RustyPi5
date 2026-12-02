@@ -144,10 +144,10 @@ pub fn cores() -> &'static [Cpu] {
 ///
 /// # Safety
 ///
-/// - `entry_point` must identify non-returning startup code in the address space required by
-///   the release mechanism (a physical address for AArch64 firmware).
-/// - `stack_top_for_core` must return a unique, valid, exclusive-end stack address for each core
-///   id it is called with.
+/// - `entry_point` must identify non-returning startup code in the address space required by the
+///   release mechanism (a physical address for AArch64 firmware).
+/// - `stack_top_for_core` must return a unique, valid, exclusive-end stack address for each core id
+///   it is called with.
 pub unsafe fn bring_up_all_cores(
     entry_point: usize,
     stack_top_for_core: impl Fn(CpuId) -> usize,
@@ -194,4 +194,3 @@ pub unsafe fn bring_up_all_cores(
 
     brought_up
 }
-

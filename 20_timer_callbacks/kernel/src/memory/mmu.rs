@@ -255,7 +255,8 @@ pub unsafe fn kernel_map_readonly_ram(
     let phys_region = MemoryRegion::from(descriptor);
     let offset_into_start_page = start_addr.offset_into_page();
     let num_pages = NonZeroUsize::new(phys_region.num_pages()).ok_or("Requested 0 pages")?;
-    let virt_region = page_alloc::kernel_mmio_va_allocator().lock(|allocator| allocator.alloc(num_pages))?;
+    let virt_region =
+        page_alloc::kernel_mmio_va_allocator().lock(|allocator| allocator.alloc(num_pages))?;
     let attributes = AttributeFields {
         mem_attributes: MemAttributes::CacheableDRAM,
         acc_perms: AccessPermissions::ReadOnly,

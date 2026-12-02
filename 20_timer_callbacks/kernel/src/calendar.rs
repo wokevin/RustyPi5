@@ -30,8 +30,14 @@ impl DateTime {
             2 => 28,
             _ => return Err("Invalid calendar month"),
         };
-        if self.year == 0 || self.year > 9999 || self.day == 0 || self.day > days
-            || self.hour > 23 || self.minute > 59 || self.second > 59 {
+        if self.year == 0
+            || self.year > 9999
+            || self.day == 0
+            || self.day > days
+            || self.hour > 23
+            || self.minute > 59
+            || self.second > 59
+        {
             return Err("Invalid calendar date or time");
         }
         Ok(self)
@@ -46,7 +52,13 @@ impl DateTime {
         out[1] += ((year / 100) % 10) as u8;
         out[2] += ((year / 10) % 10) as u8;
         out[3] += (year % 10) as u8;
-        for (index, number) in [(5, value.month), (8, value.day), (11, value.hour), (14, value.minute), (17, value.second)] {
+        for (index, number) in [
+            (5, value.month),
+            (8, value.day),
+            (11, value.hour),
+            (14, value.minute),
+            (17, value.second),
+        ] {
             out[index] += number / 10;
             out[index + 1] += number % 10;
         }

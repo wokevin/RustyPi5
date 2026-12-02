@@ -6,7 +6,10 @@
 use core::arch::asm;
 
 /// CPU-0 TSC clock calibrated against PIT channel 2 for network polling.
-pub struct Clock { origin: u64, cycles_per_ms: u64 }
+pub struct Clock {
+    origin: u64,
+    cycles_per_ms: u64,
+}
 
 unsafe fn input(port: u16) -> u8 {
     let value;
@@ -28,7 +31,9 @@ impl Clock {
     pub fn calibrate() -> Result<(Self, u32), &'static str> {
         if crate::bsp::cpu::current_core_id().raw() != 0
             || !crate::exception::asynchronous::is_local_irq_masked()
-        { return Err("Network clock calibration requires masked CPU 0"); }
+        {
+            return Err("Network clock calibration requires masked CPU 0");
+        }
         if unsafe { core::arch::x86_64::__cpuid(1).edx } & (1 << 4) == 0 {
             return Err("Network clock requires a TSC");
         }
@@ -45,29 +50,45 @@ impl Clock {
             let mut completed = false;
             // Iteration bound only guards broken hardware; elapsed time comes from the PIT.
             for _ in 0..50_000_000 {
-                if input(0x61) & 0x20 != 0 { completed = true; break; }
+                if input(0x61) & 0x20 != 0 {
+                    completed = true;
+                    break;
+                }
                 core::hint::spin_loop();
             }
             let end = counter();
             let apic_ticks = crate::bsp::apic::finish_timer_calibration();
             output(0x61, saved);
-            if !completed { return Err("PIT calibration timed out"); }
-            let elapsed = end.checked_sub(start).ok_or("TSC moved backwards during calibration")?;
+            if !completed {
+                return Err("PIT calibration timed out");
+            }
+            let elapsed = end
+                .checked_sub(start)
+                .ok_or("TSC moved backwards during calibration")?;
             let cycles_per_ms = ((elapsed as u128 * 1_193_182) / (PIT_COUNT as u128 * 1000)) as u64;
             let poll_ticks = ((apic_ticks as u64 * 1_193_182) / (PIT_COUNT as u64 * 100)) as u32;
             if cycles_per_ms == 0 || poll_ticks == 0 || apic_ticks == u32::MAX {
                 return Err("Invalid TSC/APIC calibration");
             }
-            Ok((Self { origin: end, cycles_per_ms }, poll_ticks))
+            Ok((
+                Self {
+                    origin: end,
+                    cycles_per_ms,
+                },
+                poll_ticks,
+            ))
         }
     }
 
     /// Return calibrated milliseconds since calibration or an error if TSC regresses.
     pub fn milliseconds(&self) -> Result<u64, &'static str> {
-        counter().checked_sub(self.origin)
+        counter()
+            .checked_sub(self.origin)
             .map(|cycles| cycles / self.cycles_per_ms)
             .ok_or("Network TSC moved backwards")
     }
     /// Return the calibration TSC as a probe distinguisher, not a random secret.
-    pub fn nonce(&self) -> u64 { self.origin }
+    pub fn nonce(&self) -> u64 {
+        self.origin
+    }
 }

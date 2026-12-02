@@ -2,10 +2,10 @@
 
 //! Bounded sector access for future storage services. Not a userspace capability.
 
-#[cfg(feature = "bsp_rpi5")]
-pub(crate) mod nvme_namespace;
 #[cfg(feature = "pi5_nvme_write_sector")]
 pub(crate) mod nvme_controller_identity;
+#[cfg(feature = "bsp_rpi5")]
+pub(crate) mod nvme_namespace;
 
 /// Block device interface using 512-byte sector addresses.
 pub(crate) trait BlockDevice {
@@ -32,14 +32,20 @@ impl<'a, D: BlockDevice> StorageRange<'a, D> {
         if length == 0 || end > device.sectors() {
             return Err("Invalid storage range");
         }
-        Ok(Self { device, start, length })
+        Ok(Self {
+            device,
+            start,
+            length,
+        })
     }
 
     fn translate(&self, sector: u64) -> Result<u64, &'static str> {
         if sector >= self.length {
             return Err("Sector outside storage range");
         }
-        self.start.checked_add(sector).ok_or("Sector address overflow")
+        self.start
+            .checked_add(sector)
+            .ok_or("Sector address overflow")
     }
 }
 

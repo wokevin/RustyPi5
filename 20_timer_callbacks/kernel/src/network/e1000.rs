@@ -2,8 +2,13 @@
 
 //! QEMU 82540EM (8086:100e), legacy descriptors, bounded polling, kernel-only DMA.
 
-use core::{arch::asm, marker::PhantomData, ptr, sync::atomic::{fence, AtomicBool, Ordering}};
 use super::stack::MAX_FRAME;
+use core::{
+    arch::asm,
+    marker::PhantomData,
+    ptr,
+    sync::atomic::{fence, AtomicBool, Ordering},
+};
 
 const COUNT: usize = 16;
 const BUFFER: usize = 2048;
@@ -11,10 +16,25 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Rx { address: u64, length: u16, checksum: u16, status: u8, errors: u8, special: u16 }
+struct Rx {
+    address: u64,
+    length: u16,
+    checksum: u16,
+    status: u8,
+    errors: u8,
+    special: u16,
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Tx { address: u64, length: u16, cso: u8, command: u8, status: u8, css: u8, special: u16 }
+struct Tx {
+    address: u64,
+    length: u16,
+    cso: u8,
+    command: u8,
+    status: u8,
+    css: u8,
+    special: u16,
+}
 #[repr(C, align(4096))]
 struct Dma {
     rx: [Rx; COUNT],
@@ -23,9 +43,25 @@ struct Dma {
     transmit: [[u8; BUFFER]; COUNT],
 }
 static mut DMA: Dma = Dma {
-    rx: [Rx { address: 0, length: 0, checksum: 0, status: 0, errors: 0, special: 0 }; COUNT],
-    tx: [Tx { address: 0, length: 0, cso: 0, command: 0, status: 1, css: 0, special: 0 }; COUNT],
-    receive: [[0; BUFFER]; COUNT], transmit: [[0; BUFFER]; COUNT],
+    rx: [Rx {
+        address: 0,
+        length: 0,
+        checksum: 0,
+        status: 0,
+        errors: 0,
+        special: 0,
+    }; COUNT],
+    tx: [Tx {
+        address: 0,
+        length: 0,
+        cso: 0,
+        command: 0,
+        status: 1,
+        css: 0,
+        special: 0,
+    }; COUNT],
+    receive: [[0; BUFFER]; COUNT],
+    transmit: [[0; BUFFER]; COUNT],
 };
 
 /// Exclusive owner of the QEMU E1000 and its statically reserved DMA rings.
@@ -57,14 +93,18 @@ unsafe fn pci_write(offset: u8, value: u32) {
     asm!("out dx, eax", in("dx") 0xCFCu16, in("eax") value,
         options(nomem, nostack, preserves_flags));
 }
-unsafe fn pci_command(value: u32) { pci_write(4, value & 0xFFFF); }
+unsafe fn pci_command(value: u32) {
+    pci_write(4, value & 0xFFFF);
+}
 
 /// Probe whether the configured PCI function responds.
 ///
 /// # Safety
 ///
 /// Call on CPU 0 with IRQs masked and exclusive access to PCI configuration ports.
-pub unsafe fn present() -> bool { pci_read(0) != u32::MAX }
+pub unsafe fn present() -> bool {
+    pci_read(0) != u32::MAX
+}
 
 impl Device {
     /// Reserve the single NIC and its DMA storage. A failed initialization cannot be retried.
@@ -75,13 +115,17 @@ impl Device {
     /// and install supervisor-only, uncached identity mappings, retained for this device's
     /// lifetime. All kernel static DMA memory must be identity-mapped, supervisor-only,
     /// resident and cache-coherent. The PCI function must be QEMU's trusted 82540EM.
-    pub unsafe fn init(map_mmio: fn(usize, usize) -> Result<(), &'static str>) -> Result<Self, &'static str> {
+    pub unsafe fn init(
+        map_mmio: fn(usize, usize) -> Result<(), &'static str>,
+    ) -> Result<Self, &'static str> {
         if INITIALIZED.swap(true, Ordering::AcqRel) {
             return Err("E1000 initialization already attempted");
         }
         unsafe {
             let id = pci_read(0);
-            if id != 0x100E_8086 { return Err("PCI 00:03.0 is missing or not the supported E1000"); }
+            if id != 0x100E_8086 {
+                return Err("PCI 00:03.0 is missing or not the supported E1000");
+            }
             let bar = pci_read(0x10);
             let base = (bar & !0xF) as usize;
             if bar & 0xF != 0 || base == 0 || base % 0x20000 != 0 {
@@ -99,18 +143,30 @@ impl Device {
             }
             map_mmio(base, 0x20000)?;
             pci_command((command | 2 | (1 << 10)) & !4);
-            let mut device = Self { base, rx: 0, tx: 0, discard_chain: false, mac: [0; 6],
-                bad_frames: 0, owner: PhantomData };
+            let mut device = Self {
+                base,
+                rx: 0,
+                tx: 0,
+                discard_chain: false,
+                mac: [0; 6],
+                bad_frames: 0,
+                owner: PhantomData,
+            };
             device.write(0xD8, u32::MAX);
             device.write(0x100, 0);
             device.write(0x400, 0);
             device.write(0, device.read(0) | (1 << 26));
             let mut reset = false;
             for _ in 0..1_000_000 {
-                if device.read(0) & (1 << 26) == 0 { reset = true; break; }
+                if device.read(0) & (1 << 26) == 0 {
+                    reset = true;
+                    break;
+                }
                 core::hint::spin_loop();
             }
-            if !reset { return Err("E1000 reset timed out; bus mastering remains disabled"); }
+            if !reset {
+                return Err("E1000 reset timed out; bus mastering remains disabled");
+            }
             device.write(0xD8, u32::MAX);
             let low = device.read(0x5400);
             let high = device.read(0x5404);
@@ -124,14 +180,21 @@ impl Device {
                 (*dma).rx[i].address = ptr::addr_of!((*dma).receive[i]) as u64;
                 (*dma).tx[i].address = ptr::addr_of!((*dma).transmit[i]) as u64;
             }
-            for offset in (0x5200..0x5400).step_by(4) { device.write(offset, 0); }
+            for offset in (0x5200..0x5400).step_by(4) {
+                device.write(offset, 0);
+            }
             let rx = ptr::addr_of!((*dma).rx) as u64;
             let tx = ptr::addr_of!((*dma).tx) as u64;
-            device.write(0x2800, rx as u32); device.write(0x2804, (rx >> 32) as u32);
-            device.write(0x2808, (COUNT * 16) as u32); device.write(0x2810, 0);
+            device.write(0x2800, rx as u32);
+            device.write(0x2804, (rx >> 32) as u32);
+            device.write(0x2808, (COUNT * 16) as u32);
+            device.write(0x2810, 0);
             device.write(0x2818, (COUNT - 1) as u32);
-            device.write(0x3800, tx as u32); device.write(0x3804, (tx >> 32) as u32);
-            device.write(0x3808, (COUNT * 16) as u32); device.write(0x3810, 0); device.write(0x3818, 0);
+            device.write(0x3800, tx as u32);
+            device.write(0x3804, (tx >> 32) as u32);
+            device.write(0x3808, (COUNT * 16) as u32);
+            device.write(0x3810, 0);
+            device.write(0x3818, 0);
             device.write(0x410, 10 | (8 << 10) | (6 << 20));
             fence(Ordering::SeqCst);
             pci_command(command | 6 | (1 << 10));
@@ -143,11 +206,15 @@ impl Device {
     }
 
     /// Read the current link state from the device status register.
-    pub fn link_up(&self) -> bool { unsafe { self.read(8) & 2 != 0 } }
+    pub fn link_up(&self) -> bool {
+        unsafe { self.read(8) & 2 != 0 }
+    }
 
     /// Queue a complete Ethernet frame, failing if invalid or the TX ring is busy.
     pub fn send(&mut self, frame: &[u8]) -> Result<(), &'static str> {
-        if frame.len() < 14 || frame.len() > MAX_FRAME { return Err("Invalid Ethernet TX length"); }
+        if frame.len() < 14 || frame.len() > MAX_FRAME {
+            return Err("Invalid Ethernet TX length");
+        }
         unsafe {
             let dma = ptr::addr_of_mut!(DMA);
             let descriptor = ptr::addr_of_mut!((*dma).tx[self.tx]);
@@ -155,11 +222,23 @@ impl Device {
                 return Err("E1000 transmit ring busy");
             }
             fence(Ordering::Acquire);
-            ptr::copy_nonoverlapping(frame.as_ptr(), ptr::addr_of_mut!((*dma).transmit[self.tx]) as *mut u8, frame.len());
-            ptr::write_volatile(descriptor, Tx {
-                address: ptr::addr_of!((*dma).transmit[self.tx]) as u64,
-                length: frame.len() as u16, cso: 0, command: 0x0B, status: 0, css: 0, special: 0,
-            });
+            ptr::copy_nonoverlapping(
+                frame.as_ptr(),
+                ptr::addr_of_mut!((*dma).transmit[self.tx]) as *mut u8,
+                frame.len(),
+            );
+            ptr::write_volatile(
+                descriptor,
+                Tx {
+                    address: ptr::addr_of!((*dma).transmit[self.tx]) as u64,
+                    length: frame.len() as u16,
+                    cso: 0,
+                    command: 0x0B,
+                    status: 0,
+                    css: 0,
+                    special: 0,
+                },
+            );
             fence(Ordering::SeqCst);
             self.tx = (self.tx + 1) % COUNT;
             self.write(0x3818, self.tx as u32);
@@ -178,27 +257,42 @@ impl Device {
             for _ in 0..COUNT {
                 let descriptor = ptr::addr_of_mut!((*dma).rx[self.rx]);
                 let status = ptr::read_volatile(ptr::addr_of!((*descriptor).status));
-                if status & 1 == 0 { return None; }
+                if status & 1 == 0 {
+                    return None;
+                }
                 fence(Ordering::Acquire);
                 let length = ptr::read_volatile(ptr::addr_of!((*descriptor).length)) as usize;
                 let errors = ptr::read_volatile(ptr::addr_of!((*descriptor).errors));
-                let valid = !self.discard_chain && status & 2 != 0 && errors == 0
-                    && length >= 14 && length <= MAX_FRAME;
+                let valid = !self.discard_chain
+                    && status & 2 != 0
+                    && errors == 0
+                    && length >= 14
+                    && length <= MAX_FRAME;
                 self.discard_chain = status & 2 == 0;
                 if valid {
-                    ptr::copy_nonoverlapping(ptr::addr_of!((*dma).receive[self.rx]) as *const u8, out.as_mut_ptr(), length);
-                } else { self.bad_frames = self.bad_frames.saturating_add(1); }
+                    ptr::copy_nonoverlapping(
+                        ptr::addr_of!((*dma).receive[self.rx]) as *const u8,
+                        out.as_mut_ptr(),
+                        length,
+                    );
+                } else {
+                    self.bad_frames = self.bad_frames.saturating_add(1);
+                }
                 ptr::write_volatile(ptr::addr_of_mut!((*descriptor).status), 0);
                 fence(Ordering::SeqCst);
                 self.write(0x2818, self.rx as u32);
                 self.rx = (self.rx + 1) % COUNT;
-                if valid { return Some(length); }
+                if valid {
+                    return Some(length);
+                }
             }
         }
         None
     }
 
-    unsafe fn read(&self, offset: usize) -> u32 { ptr::read_volatile((self.base + offset) as *const u32) }
+    unsafe fn read(&self, offset: usize) -> u32 {
+        ptr::read_volatile((self.base + offset) as *const u32)
+    }
     unsafe fn write(&self, offset: usize, value: u32) {
         ptr::write_volatile((self.base + offset) as *mut u32, value);
         // Flush posted MMIO writes before dependent DMA operations.

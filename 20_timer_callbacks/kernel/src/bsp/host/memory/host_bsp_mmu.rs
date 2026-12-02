@@ -12,9 +12,8 @@
 use crate::{
     memory::{
         mmu::{
-            self as generic_mmu,
-            translation_table::interface::TranslationTable,
-            AttributeFields, MemoryRegion, PageAddress, TranslationGranule,
+            self as generic_mmu, translation_table::interface::TranslationTable, AttributeFields,
+            MemoryRegion, PageAddress, TranslationGranule,
         },
         Address, Physical, Virtual,
     },
@@ -93,10 +92,7 @@ pub fn virt_code_region() -> MemoryRegion<Virtual> {
     let start = Address::<Virtual>::new(0);
     let end_exclusive = Address::<Virtual>::new(KernelGranule::SIZE);
 
-    MemoryRegion::new(
-        PageAddress::from(start),
-        PageAddress::from(end_exclusive),
-    )
+    MemoryRegion::new(PageAddress::from(start), PageAddress::from(end_exclusive))
 }
 
 /// The heap pages.
@@ -106,10 +102,7 @@ pub fn virt_heap_region() -> MemoryRegion<Virtual> {
     let start = Address::<Virtual>::new(KernelGranule::SIZE);
     let end_exclusive = Address::<Virtual>::new(KernelGranule::SIZE * 2);
 
-    MemoryRegion::new(
-        PageAddress::from(start),
-        PageAddress::from(end_exclusive),
-    )
+    MemoryRegion::new(PageAddress::from(start), PageAddress::from(end_exclusive))
 }
 
 /// The boot core stack pages.
@@ -119,10 +112,7 @@ pub fn virt_boot_core_stack_region() -> MemoryRegion<Virtual> {
     let start = Address::<Virtual>::new(KernelGranule::SIZE * 2);
     let end_exclusive = Address::<Virtual>::new(KernelGranule::SIZE * 3);
 
-    MemoryRegion::new(
-        PageAddress::from(start),
-        PageAddress::from(end_exclusive),
-    )
+    MemoryRegion::new(PageAddress::from(start), PageAddress::from(end_exclusive))
 }
 
 /// The MMIO remap pages.
@@ -132,10 +122,7 @@ pub fn virt_mmio_remap_region() -> MemoryRegion<Virtual> {
     let start = Address::<Virtual>::new(KernelGranule::SIZE * 3);
     let end_exclusive = Address::<Virtual>::new(KernelGranule::SIZE * 4);
 
-    MemoryRegion::new(
-        PageAddress::from(start),
-        PageAddress::from(end_exclusive),
-    )
+    MemoryRegion::new(PageAddress::from(start), PageAddress::from(end_exclusive))
 }
 
 /// Return a reference to the (no-op) kernel translation table.

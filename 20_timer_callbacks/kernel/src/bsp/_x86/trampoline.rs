@@ -12,16 +12,15 @@
 //!
 //! # Design
 //!
-//! - The trampoline blob (built from `global_asm!` below) is copied to a fixed
-//!   physical address, [`TRAMPOLINE_PHYS_ADDR`], immediately before releasing a core. This
-//!   address is 4 KiB-aligned, as required by the SIPI vector encoding
-//!   (`vector = TRAMPOLINE_PHYS_ADDR / 0x1000`).
+//! - The trampoline blob (built from `global_asm!` below) is copied to a fixed physical address,
+//!   [`TRAMPOLINE_PHYS_ADDR`], immediately before releasing a core. This address is 4 KiB-aligned,
+//!   as required by the SIPI vector encoding (`vector = TRAMPOLINE_PHYS_ADDR / 0x1000`).
 //! - A small scratch struct, [`ApBootInfo`], is written to a fixed physical address,
-//!   [`BOOT_INFO_PHYS_ADDR`], just below the trampoline. The trampoline (in real mode, so it
-//!   cannot take Rust-level arguments) reads this struct directly by its known physical address.
-//! - The AP initially reuses the boot core's page tables (`CR3`) and GDT. Bootstrap
-//!   memory and the GDT must remain mapped and resident while the AP uses them;
-//!   later per-CPU setup may replace them.
+//!   [`BOOT_INFO_PHYS_ADDR`], just below the trampoline. The trampoline (in real mode, so it cannot
+//!   take Rust-level arguments) reads this struct directly by its known physical address.
+//! - The AP initially reuses the boot core's page tables (`CR3`) and GDT. Bootstrap memory and the
+//!   GDT must remain mapped and resident while the AP uses them; later per-CPU setup may replace
+//!   them.
 //! - The A20 line is assumed already enabled. This holds for every UEFI/Hyper-V environment this
 //!   BSP targets — UEFI firmware enables A20 before handing control to any OS loader, and it is
 //!   never a real-mode BIOS environment where A20 could still be masked.
@@ -29,8 +28,10 @@
 //! The QEMU secondary entry replaces the bootstrap GDT with per-CPU GDT/TSS state before
 //! publishing that CPU as online. Shared bootstrap scratch is reused only after acknowledgement.
 
-use core::arch::global_asm;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::{
+    arch::global_asm,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 //--------------------------------------------------------------------------------------------------
 // Private Definitions
@@ -58,22 +59,22 @@ pub const BOOT_INFO_PHYS_ADDR: usize = 0x7000;
 /// any change here must be mirrored there.
 #[repr(C)]
 struct ApBootInfo {
-	/// Physical address of the boot core's top-level page table (to be loaded into `CR3`).
-	cr3: u64,
+    /// Physical address of the boot core's top-level page table (to be loaded into `CR3`).
+    cr3: u64,
 
-	/// Address of the captured GDT pseudo-descriptor in low-memory scratch.
-	gdtr_addr: u64,
+    /// Address of the captured GDT pseudo-descriptor in low-memory scratch.
+    gdtr_addr: u64,
 
-	/// Exclusive-end stack address for this AP (its initial `RSP` in long mode).
-	stack_top: u64,
+    /// Exclusive-end stack address for this AP (its initial `RSP` in long mode).
+    stack_top: u64,
 
-	/// The Rust entry point to jump to once in long mode (`_start_secondary`).
-	entry_point: u64,
+    /// The Rust entry point to jump to once in long mode (`_start_secondary`).
+    entry_point: u64,
 
-	/// Set to `1` by the trampoline immediately after it reads this struct, so `release_core()`
-	/// can tell the AP has actually started executing (as opposed to SIPI having been silently
-	/// ignored, which does happen on some hypervisors/hardware if timing is off).
-	claimed: u32,
+    /// Set to `1` by the trampoline immediately after it reads this struct, so `release_core()`
+    /// can tell the AP has actually started executing (as opposed to SIPI having been silently
+    /// ignored, which does happen on some hypervisors/hardware if timing is off).
+    claimed: u32,
 }
 
 // The assembled blob is position-dependent: the trampoline and boot-info addresses
@@ -89,7 +90,7 @@ extern "C" {
 // are baked into this assembly as immediates; if either constant above changes, these `mov`
 // immediates must be updated to match.
 global_asm!(
-	r#"
+    r#"
 .section .text.ap_trampoline, "ax"
 .global __ap_trampoline_start
 .global __ap_trampoline_end
@@ -206,62 +207,62 @@ static AP_CLAIMED_SEEN: AtomicU64 = AtomicU64::new(0);
 ///   this bring-up phase, before any general-purpose physical allocator exists).
 /// - `target_apic_id` must identify a genuinely parked AP.
 pub unsafe fn release_via_trampoline(
-	target_apic_id: u8,
-	entry_point: usize,
-	stack_top: usize,
+    target_apic_id: u8,
+    entry_point: usize,
+    stack_top: usize,
 ) -> Result<(), &'static str> {
-	let (gdtr_raw, cr3) = super::gdt::current_gdtr_and_cr3();
+    let (gdtr_raw, cr3) = super::gdt::current_gdtr_and_cr3();
 
-	// The trampoline's `lgdt` needs a *pointer to* a pseudo-descriptor, not the descriptor's raw
-	// bytes inline (real-mode code can't easily carry a 10-byte immediate). Stash the captured
-	// descriptor right after the `ApBootInfo` struct and point `gdtr_addr` at it.
-	let gdtr_scratch_addr = BOOT_INFO_PHYS_ADDR + core::mem::size_of::<ApBootInfoRepr>();
-	core::ptr::copy_nonoverlapping(
-		gdtr_raw.as_ptr(),
-		gdtr_scratch_addr as *mut u8,
-		gdtr_raw.len(),
-	);
+    // The trampoline's `lgdt` needs a *pointer to* a pseudo-descriptor, not the descriptor's raw
+    // bytes inline (real-mode code can't easily carry a 10-byte immediate). Stash the captured
+    // descriptor right after the `ApBootInfo` struct and point `gdtr_addr` at it.
+    let gdtr_scratch_addr = BOOT_INFO_PHYS_ADDR + core::mem::size_of::<ApBootInfoRepr>();
+    core::ptr::copy_nonoverlapping(
+        gdtr_raw.as_ptr(),
+        gdtr_scratch_addr as *mut u8,
+        gdtr_raw.len(),
+    );
 
-	// Copy the assembled trampoline blob to its fixed physical run address.
-	let start = &TRAMPOLINE_START as *const u8;
-	let end = &TRAMPOLINE_END as *const u8;
-	let len = end as usize - start as usize;
+    // Copy the assembled trampoline blob to its fixed physical run address.
+    let start = &TRAMPOLINE_START as *const u8;
+    let end = &TRAMPOLINE_END as *const u8;
+    let len = end as usize - start as usize;
 
-	if len == 0 || len > 0x1000 {
-		return Err("AP trampoline blob too large for its reserved low-memory window");
-	}
+    if len == 0 || len > 0x1000 {
+        return Err("AP trampoline blob too large for its reserved low-memory window");
+    }
 
-	if start as usize != TRAMPOLINE_PHYS_ADDR {
-		core::ptr::copy_nonoverlapping(start, TRAMPOLINE_PHYS_ADDR as *mut u8, len);
-	}
+    if start as usize != TRAMPOLINE_PHYS_ADDR {
+        core::ptr::copy_nonoverlapping(start, TRAMPOLINE_PHYS_ADDR as *mut u8, len);
+    }
 
-	// Populate the boot-info scratch struct the trampoline will read.
-	let info = BOOT_INFO_PHYS_ADDR as *mut ApBootInfoRepr;
-	core::ptr::write_volatile(
-		info,
-		ApBootInfoRepr {
-			cr3,
-			gdtr_addr: gdtr_scratch_addr as u64,
-			stack_top: stack_top as u64,
-			entry_point: entry_point as u64,
-			claimed: 0,
-		},
-	);
+    // Populate the boot-info scratch struct the trampoline will read.
+    let info = BOOT_INFO_PHYS_ADDR as *mut ApBootInfoRepr;
+    core::ptr::write_volatile(
+        info,
+        ApBootInfoRepr {
+            cr3,
+            gdtr_addr: gdtr_scratch_addr as u64,
+            stack_top: stack_top as u64,
+            entry_point: entry_point as u64,
+            claimed: 0,
+        },
+    );
 
-	super::apic::start_core(target_apic_id, TRAMPOLINE_SIPI_VECTOR)?;
+    super::apic::start_core(target_apic_id, TRAMPOLINE_SIPI_VECTOR)?;
 
-	// Confirm all shared scratch has been consumed before a subsequent AP release may reuse it.
-	// Rust readiness is checked separately through Cpu::is_online().
-	for _ in 0..1_000_000 {
-		let claimed = core::ptr::read_volatile(core::ptr::addr_of!((*info).claimed));
-		if claimed != 0 {
-			AP_CLAIMED_SEEN.fetch_add(1, Ordering::Relaxed);
-			return Ok(());
-		}
-		core::hint::spin_loop();
-	}
+    // Confirm all shared scratch has been consumed before a subsequent AP release may reuse it.
+    // Rust readiness is checked separately through Cpu::is_online().
+    for _ in 0..1_000_000 {
+        let claimed = core::ptr::read_volatile(core::ptr::addr_of!((*info).claimed));
+        if claimed != 0 {
+            AP_CLAIMED_SEEN.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
+        core::hint::spin_loop();
+    }
 
-	Err("Secondary CPU did not claim bootstrap storage; refusing to reuse it")
+    Err("Secondary CPU did not claim bootstrap storage; refusing to reuse it")
 }
 
 /// Field-for-field identical to the private `ApBootInfo` doc struct above; kept as a separate,
@@ -272,9 +273,9 @@ pub unsafe fn release_via_trampoline(
 /// the `global_asm!` block above must be updated to match.
 #[repr(C)]
 struct ApBootInfoRepr {
-	cr3: u64,
-	gdtr_addr: u64,
-	stack_top: u64,
-	entry_point: u64,
-	claimed: u32,
+    cr3: u64,
+    gdtr_addr: u64,
+    stack_top: u64,
+    entry_point: u64,
+    claimed: u32,
 }

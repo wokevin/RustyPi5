@@ -126,14 +126,18 @@ impl filesystem::SectorRead for MemoryDevice {
 }
 
 impl filesystem::pi5_root_session::RootDevice for MemoryDevice {
-    fn sectors(&self) -> u64 { self.sectors }
+    fn sectors(&self) -> u64 {
+        self.sectors
+    }
     fn read_sector(&mut self, sector: u64, output: &mut [u8; 512]) -> Result<(), &'static str> {
         BlockDevice::read_sector(self, sector, output)
     }
     fn write_sector(&mut self, sector: u64, data: &[u8; 512]) -> Result<(), &'static str> {
         BlockDevice::write_sector(self, sector, data)
     }
-    fn flush(&mut self) -> Result<(), &'static str> { BlockDevice::flush(self) }
+    fn flush(&mut self) -> Result<(), &'static str> {
+        BlockDevice::flush(self)
+    }
 }
 
 fn ids() -> InstallIds {
@@ -201,7 +205,8 @@ fn install_produces_mountable_populated_root_and_boot_files() {
     assert_eq!(u32_at(fat, 4 * 7), 8);
     assert_eq!(u32_at(fat, 4 * 8), 9);
     assert_eq!(u32_at(fat, 4 * 9), 0x0fff_ffff);
-    let config = b"arm_64bit=1\nos_check=0\nkernel=kernel8.img\ndevice_tree=rpi5.dtb\nenable_uart=1\n";
+    let config =
+        b"arm_64bit=1\nos_check=0\nkernel=kernel8.img\ndevice_tree=rpi5.dtb\nenable_uart=1\n";
     assert_eq!(
         &device.data[&(2048 + 32 + 2048 + 1)][..config.len()],
         config
@@ -224,7 +229,10 @@ fn install_produces_mountable_populated_root_and_boot_files() {
         );
     }
     let filesystem = filesystem::Filesystem::mount(&mut device).unwrap();
-    let user = filesystem::Identity { uid: 1000, gid: 1000 };
+    let user = filesystem::Identity {
+        uid: 1000,
+        gid: 1000,
+    };
     let home = filesystem
         .lookup(&mut device, 0, b"/home/usera", user)
         .unwrap();
@@ -245,17 +253,34 @@ fn install_produces_mountable_populated_root_and_boot_files() {
     let length = filesystem
         .read_file(&mut device, release, user, &mut contents)
         .unwrap();
-    assert_eq!(&contents[..length], b"NAME=RustyPi5\nFILESYSTEM=RustyPi5FS\n");
+    assert_eq!(
+        &contents[..length],
+        b"NAME=RustyPi5\nFILESYSTEM=RustyPi5FS\n"
+    );
 }
 
 #[test]
 fn writable_root_confirmation_is_specific_and_exact() {
     use filesystem::pi5_root_session::confirms_root_target;
-    assert!(confirms_root_target(b"SERIAL-123", 1, b"MOUNT SERIAL-123 1"));
-    for response in [b"MOUNT SERIAL-123 2".as_slice(), b"MOUNT SERIAL-123 1 ", b"MOUNT OTHER 1", b"mount SERIAL-123 1", b"MOUNT "] {
+    assert!(confirms_root_target(
+        b"SERIAL-123",
+        1,
+        b"MOUNT SERIAL-123 1"
+    ));
+    for response in [
+        b"MOUNT SERIAL-123 2".as_slice(),
+        b"MOUNT SERIAL-123 1 ",
+        b"MOUNT OTHER 1",
+        b"mount SERIAL-123 1",
+        b"MOUNT ",
+    ] {
         assert!(!confirms_root_target(b"SERIAL-123", 1, response));
     }
-    assert!(!confirms_root_target(b"SERIAL-123", 2, b"MOUNT SERIAL-123 1"));
+    assert!(!confirms_root_target(
+        b"SERIAL-123",
+        2,
+        b"MOUNT SERIAL-123 1"
+    ));
     assert!(!confirms_root_target(b"", 1, b"MOUNT  1"));
 }
 
@@ -269,19 +294,28 @@ fn installed_root_session_persists_file_operations_across_remounts() {
         session.execute(b"mkdir", b"projects", |_| {}).unwrap();
         session.execute(b"cd", b"projects", |_| {}).unwrap();
         session.execute(b"mkfile", b"note", |_| {}).unwrap();
-        session.execute(b"writefile", b"note hello", |_| {}).unwrap();
+        session
+            .execute(b"writefile", b"note hello", |_| {})
+            .unwrap();
         session.execute(b"append", b"note world", |_| {}).unwrap();
     }
     {
         let mut session = RootSession::mount(&mut device).unwrap();
         let mut output = Vec::new();
-        session.execute(b"cat", b"projects/note", |bytes| output.extend_from_slice(bytes)).unwrap();
+        session
+            .execute(b"cat", b"projects/note", |bytes| {
+                output.extend_from_slice(bytes)
+            })
+            .unwrap();
         assert_eq!(output, b"helloworld");
         session.execute(b"rm", b"projects/note", |_| {}).unwrap();
         session.execute(b"rmdir", b"projects", |_| {}).unwrap();
     }
     let mut session = RootSession::mount(&mut device).unwrap();
-    assert_eq!(session.execute(b"cat", b"projects/note", |_| {}), Err("Path unavailable"));
+    assert_eq!(
+        session.execute(b"cat", b"projects/note", |_| {}),
+        Err("Path unavailable")
+    );
 }
 
 #[test]
@@ -293,8 +327,14 @@ fn root_session_recovers_committed_journal_after_io_failure() {
     device.fail_write = Some(device.writes + 4);
     {
         let mut session = RootSession::mount(&mut device).unwrap();
-        assert_eq!(session.execute(b"mkfile", b"recovered", |_| {}), Err("injected write failure"));
-        assert_eq!(session.execute(b"ls", b"", |_| {}), Err("Filesystem device requires reboot and recovery"));
+        assert_eq!(
+            session.execute(b"mkfile", b"recovered", |_| {}),
+            Err("injected write failure")
+        );
+        assert_eq!(
+            session.execute(b"ls", b"", |_| {}),
+            Err("Filesystem device requires reboot and recovery")
+        );
     }
     device.fail_write = None;
     let mut session = RootSession::mount(&mut device).unwrap();
@@ -310,14 +350,20 @@ fn root_session_recovers_each_interrupted_creation_write() {
         device.fail_write = Some(device.writes + failure);
         {
             let mut session = RootSession::mount(&mut device).unwrap();
-            assert_eq!(session.execute(b"mkfile", b"note", |_| {}), Err("injected write failure"));
+            assert_eq!(
+                session.execute(b"mkfile", b"note", |_| {}),
+                Err("injected write failure")
+            );
             assert!(session.failed());
         }
         device.fail_write = None;
         let mut session = RootSession::mount(&mut device).unwrap();
         let result = session.execute(b"cat", b"note", |_| {});
-        if failure <= 3 { assert_eq!(result, Err("Path unavailable")); }
-        else { assert_eq!(result, Ok(())); }
+        if failure <= 3 {
+            assert_eq!(result, Err("Path unavailable"));
+        } else {
+            assert_eq!(result, Ok(()));
+        }
     }
 }
 
@@ -329,20 +375,32 @@ fn root_session_stops_after_read_or_flush_failure() {
     device.fail_read = Some(133120 + 88);
     {
         let mut session = RootSession::mount(&mut device).unwrap();
-        assert_eq!(session.execute(b"cat", b"/README.txt", |_| {}), Err("injected read failure"));
+        assert_eq!(
+            session.execute(b"cat", b"/README.txt", |_| {}),
+            Err("injected read failure")
+        );
         assert!(session.failed());
-        assert_eq!(session.execute(b"pwd", b"", |_| {}), Err("Filesystem device requires reboot and recovery"));
+        assert_eq!(
+            session.execute(b"pwd", b"", |_| {}),
+            Err("Filesystem device requires reboot and recovery")
+        );
     }
     device.fail_read = None;
     device.fail_flush = Some(device.flushes + 3);
     {
         let mut session = RootSession::mount(&mut device).unwrap();
-        assert_eq!(session.execute(b"mkfile", b"failed", |_| {}), Err("injected flush failure"));
+        assert_eq!(
+            session.execute(b"mkfile", b"failed", |_| {}),
+            Err("injected flush failure")
+        );
         assert!(session.failed());
     }
     device.fail_flush = None;
     let mut session = RootSession::mount(&mut device).unwrap();
-    assert_eq!(session.execute(b"cat", b"failed", |_| {}), Err("Path unavailable"));
+    assert_eq!(
+        session.execute(b"cat", b"failed", |_| {}),
+        Err("Path unavailable")
+    );
 }
 
 #[test]
@@ -351,14 +409,20 @@ fn root_session_rejects_bad_metadata_and_missing_journal() {
     let mut device = MemoryDevice::new();
     install(&mut device, &kernel_payload(64)).unwrap();
     device.data.insert(133120 + 1, [0; 512]);
-    assert!(matches!(RootSession::mount(&mut device), Err("Filesystem journal is not enabled")));
+    assert!(matches!(
+        RootSession::mount(&mut device),
+        Err("Filesystem journal is not enabled")
+    ));
     device.data.insert(133120 + 1, {
         let mut marker = [0; 512];
         marker[..8].copy_from_slice(b"RPI5JNL1");
         marker
     });
     device.data.get_mut(&133120).unwrap()[0] ^= 1;
-    assert!(matches!(RootSession::mount(&mut device), Err("Unsupported or corrupt RustyPi5FS superblock")));
+    assert!(matches!(
+        RootSession::mount(&mut device),
+        Err("Unsupported or corrupt RustyPi5FS superblock")
+    ));
 }
 
 #[test]
@@ -428,7 +492,10 @@ fn write_flush_and_readback_failures_stop_installation() {
     assert_eq!(device.data[&1], [0; 512]);
     let mut device = MemoryDevice::new();
     device.corrupt_read = Some(2048 + 32 + 2048 + 4);
-    assert_eq!(install(&mut device, &kernel), Err("Installation readback mismatch"));
+    assert_eq!(
+        install(&mut device, &kernel),
+        Err("Installation readback mismatch")
+    );
     assert_eq!(device.data[&1], [0; 512]);
 }
 
@@ -474,7 +541,10 @@ fn invalid_missing_or_changed_identity_prevents_writes() {
     assert_eq!(device.writes, 0);
     let mut device = MemoryDevice::new();
     device.fail_identity = true;
-    assert_eq!(install(&mut device, &kernel), Err("injected identity failure"));
+    assert_eq!(
+        install(&mut device, &kernel),
+        Err("injected identity failure")
+    );
     assert_eq!(device.writes, 0);
     for serial in [
         *b"                    ",

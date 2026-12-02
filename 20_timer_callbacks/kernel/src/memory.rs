@@ -4,11 +4,11 @@
 
 //! Memory Management.
 
-pub mod heap_alloc;
-pub mod mmu;
 #[cfg(target_arch = "aarch64")]
 #[path = "_arch/aarch64/memory/aarch64_dma.rs"]
 pub mod dma;
+pub mod heap_alloc;
+pub mod mmu;
 
 use crate::{bsp, common};
 use core::{
@@ -199,4 +199,3 @@ mod tests {
         assert_eq!(addr.offset_into_page(), 100);
     }
 }
-

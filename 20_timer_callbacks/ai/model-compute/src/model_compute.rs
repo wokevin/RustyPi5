@@ -38,14 +38,28 @@ fn abs_f32(value: f32) -> f32 {
 }
 
 fn exp_nonpositive(value: f32) -> f32 {
-    if value < -103.972084 { return 0.0; }
+    if value < -103.972084 {
+        return 0.0;
+    }
     let scaled = value * core::f32::consts::LOG2_E;
     let exponent = (scaled - 0.5) as i32;
-    if exponent < -149 { return 0.0; }
+    if exponent < -149 {
+        return 0.0;
+    }
     let remainder = value - exponent as f32 * core::f32::consts::LN_2;
-    let polynomial = 1.0 + remainder * (1.0 + remainder * (0.5 + remainder * (1.0 / 6.0
-        + remainder * (1.0 / 24.0 + remainder * (1.0 / 120.0
-        + remainder * (1.0 / 720.0 + remainder / 5040.0))))));
+    let polynomial = 1.0
+        + remainder
+            * (1.0
+                + remainder
+                    * (0.5
+                        + remainder
+                            * (1.0 / 6.0
+                                + remainder
+                                    * (1.0 / 24.0
+                                        + remainder
+                                            * (1.0 / 120.0
+                                                + remainder
+                                                    * (1.0 / 720.0 + remainder / 5040.0))))));
     let power = if exponent < -126 {
         f32::from_bits(1u32 << (exponent + 149))
     } else {
@@ -56,14 +70,18 @@ fn exp_nonpositive(value: f32) -> f32 {
 
 fn sqrt_f32(value: f32) -> f32 {
     // The bare-metal no_std target has no float sqrt; seed Newton iteration from exponent bits.
-    if value == 0.0 { return value; }
+    if value == 0.0 {
+        return value;
+    }
     let (value, scale) = if value.to_bits() & 0x7f80_0000 == 0 {
         (value * 16_777_216.0, 1.0 / 4096.0)
     } else {
         (value, 1.0)
     };
     let mut estimate = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
-    for _ in 0..5 { estimate = 0.5 * (estimate + value / estimate); }
+    for _ in 0..5 {
+        estimate = 0.5 * (estimate + value / estimate);
+    }
     estimate * scale
 }
 
@@ -82,7 +100,8 @@ pub fn rms_norm(
     if input.is_empty() || input.len() != weights.len() || input.len() != output.len() {
         return Err(Error::InvalidDimensions);
     }
-    if !epsilon.is_finite() || epsilon <= 0.0
+    if !epsilon.is_finite()
+        || epsilon <= 0.0
         || input.iter().any(|value| !value.is_finite())
         || weights.iter().any(|weight| !weight.is_finite())
     {
@@ -91,12 +110,22 @@ pub fn rms_norm(
 
     let maximum = input.iter().fold(0.0f32, |current, value| {
         let absolute = abs_f32(*value);
-        if absolute > current { absolute } else { current }
+        if absolute > current {
+            absolute
+        } else {
+            current
+        }
     });
     let scaled_sum = if maximum == 0.0 {
         0.0
     } else {
-        input.iter().map(|value| { let scaled = *value / maximum; scaled * scaled }).sum::<f32>()
+        input
+            .iter()
+            .map(|value| {
+                let scaled = *value / maximum;
+                scaled * scaled
+            })
+            .sum::<f32>()
     };
     let mean_scaled_square = scaled_sum / input.len() as f32;
     let sqrt_epsilon = sqrt_f32(epsilon);
@@ -107,7 +136,9 @@ pub fn rms_norm(
         for ((value, weight), result) in input.iter().zip(weights).zip(output.iter_mut()) {
             let normalized = (*value / sqrt_epsilon) / divisor;
             let weighted = normalized * *weight;
-            if !weighted.is_finite() { return Err(Error::NonFiniteResult); }
+            if !weighted.is_finite() {
+                return Err(Error::NonFiniteResult);
+            }
             *result = weighted;
         }
     } else {
@@ -116,7 +147,9 @@ pub fn rms_norm(
         for ((value, weight), result) in input.iter().zip(weights).zip(output.iter_mut()) {
             let normalized = (*value / maximum) / divisor;
             let weighted = normalized * *weight;
-            if !weighted.is_finite() { return Err(Error::NonFiniteResult); }
+            if !weighted.is_finite() {
+                return Err(Error::NonFiniteResult);
+            }
             *result = weighted;
         }
     }
@@ -139,7 +172,11 @@ pub fn softmax(logits: &[f32], probabilities: &mut [f32]) -> Result<(), Error> {
     }
 
     let maximum = logits.iter().fold(f32::NEG_INFINITY, |current, value| {
-        if *value > current { *value } else { current }
+        if *value > current {
+            *value
+        } else {
+            current
+        }
     });
     let mut total = 0.0f32;
     for logit in logits {
@@ -191,15 +228,28 @@ pub fn matvec(
     if input.is_empty() || input.len() % BLOCK_ELEMENTS != 0 || output.is_empty() {
         return Err(Error::InvalidDimensions);
     }
-    let block_bytes = match format { WeightFormat::Q4_0 => 18, WeightFormat::Q8_0 => 34 };
+    let block_bytes = match format {
+        WeightFormat::Q4_0 => 18,
+        WeightFormat::Q8_0 => 34,
+    };
     let blocks_per_row = input.len() / BLOCK_ELEMENTS;
-    let row_bytes = blocks_per_row.checked_mul(block_bytes).ok_or(Error::SizeOverflow)?;
-    let total_bytes = row_bytes.checked_mul(output.len()).ok_or(Error::SizeOverflow)?;
-    if weights.len() != total_bytes { return Err(Error::InvalidWeightsLength); }
-    if input.iter().any(|value| !value.is_finite()) { return Err(Error::NonFiniteInput); }
+    let row_bytes = blocks_per_row
+        .checked_mul(block_bytes)
+        .ok_or(Error::SizeOverflow)?;
+    let total_bytes = row_bytes
+        .checked_mul(output.len())
+        .ok_or(Error::SizeOverflow)?;
+    if weights.len() != total_bytes {
+        return Err(Error::InvalidWeightsLength);
+    }
+    if input.iter().any(|value| !value.is_finite()) {
+        return Err(Error::NonFiniteInput);
+    }
     for block in weights.chunks_exact(block_bytes) {
         let scale = half_to_f32(u16::from_le_bytes([block[0], block[1]]));
-        if !scale.is_finite() { return Err(Error::NonFiniteInput); }
+        if !scale.is_finite() {
+            return Err(Error::NonFiniteInput);
+        }
     }
     for (row, result) in output.iter_mut().enumerate() {
         let mut sum = 0.0f32;
@@ -241,15 +291,25 @@ pub fn scaled_dot_product_attention(
     output: &mut [f32],
     scratch: &mut [f32],
 ) -> Result<(), Error> {
-    if query.is_empty() || keys.is_empty() || keys.len() % query.len() != 0
-        || values.len() != keys.len() || output.len() != query.len()
+    if query.is_empty()
+        || keys.is_empty()
+        || keys.len() % query.len() != 0
+        || values.len() != keys.len()
+        || output.len() != query.len()
     {
         return Err(Error::InvalidDimensions);
     }
     let sequence_length = keys.len() / query.len();
     let required = sequence_length.checked_mul(2).ok_or(Error::SizeOverflow)?;
-    if scratch.len() < required { return Err(Error::InvalidDimensions); }
-    if query.iter().chain(keys).chain(values).any(|value| !value.is_finite()) {
+    if scratch.len() < required {
+        return Err(Error::InvalidDimensions);
+    }
+    if query
+        .iter()
+        .chain(keys)
+        .chain(values)
+        .any(|value| !value.is_finite())
+    {
         return Err(Error::NonFiniteInput);
     }
 
@@ -261,7 +321,9 @@ pub fn scaled_dot_product_attention(
             dot += *query_value * *key_value;
         }
         *score = dot * scale;
-        if !score.is_finite() { return Err(Error::NonFiniteResult); }
+        if !score.is_finite() {
+            return Err(Error::NonFiniteResult);
+        }
     }
     softmax(scores, probabilities)?;
 
@@ -270,7 +332,9 @@ pub fn scaled_dot_product_attention(
         for (row, probability) in values.chunks_exact(query.len()).zip(probabilities.iter()) {
             result += row[dimension] * *probability;
         }
-        if !result.is_finite() { return Err(Error::NonFiniteResult); }
+        if !result.is_finite() {
+            return Err(Error::NonFiniteResult);
+        }
         output[dimension] = result;
     }
     Ok(())
@@ -287,7 +351,9 @@ pub trait ModelSource {
     fn len(&self) -> u64;
 
     /// Return whether the model source contains no bytes.
-    fn is_empty(&self) -> bool { self.len() == 0 }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 
     /// Read exactly `out.len()` bytes beginning at an absolute file offset.
     fn read_exact_at(&mut self, offset: u64, out: &mut [u8]) -> Result<(), Self::Error>;
@@ -339,25 +405,42 @@ pub fn matvec_tensor<S: ModelSource>(
         8 => (WeightFormat::Q8_0, 34usize),
         kind => return Err(TensorError::UnsupportedType(kind)),
     };
-    if tensor.dimensions.len() != 2 || input.is_empty() || input.len() % BLOCK_ELEMENTS != 0
-        || output.is_empty() || tensor.dimensions[0] != input.len() as u64
+    if tensor.dimensions.len() != 2
+        || input.is_empty()
+        || input.len() % BLOCK_ELEMENTS != 0
+        || output.is_empty()
+        || tensor.dimensions[0] != input.len() as u64
         || tensor.dimensions[1] != output.len() as u64
     {
         return Err(TensorError::InvalidDimensions);
     }
-    let row_bytes = (input.len() / BLOCK_ELEMENTS).checked_mul(block_bytes)
+    let row_bytes = (input.len() / BLOCK_ELEMENTS)
+        .checked_mul(block_bytes)
         .ok_or(TensorError::SizeOverflow)?;
-    let tensor_bytes = (row_bytes as u64).checked_mul(output.len() as u64)
+    let tensor_bytes = (row_bytes as u64)
+        .checked_mul(output.len() as u64)
         .ok_or(TensorError::SizeOverflow)?;
-    let start = data_offset.checked_add(tensor.offset).ok_or(TensorError::SizeOverflow)?;
-    let end = start.checked_add(tensor_bytes).ok_or(TensorError::SizeOverflow)?;
-    if end > source.len() { return Err(TensorError::TensorOutOfBounds); }
-    if scratch.len() < row_bytes { return Err(TensorError::ScratchTooSmall); }
-    if input.iter().any(|value| !value.is_finite()) { return Err(TensorError::NonFiniteInput); }
+    let start = data_offset
+        .checked_add(tensor.offset)
+        .ok_or(TensorError::SizeOverflow)?;
+    let end = start
+        .checked_add(tensor_bytes)
+        .ok_or(TensorError::SizeOverflow)?;
+    if end > source.len() {
+        return Err(TensorError::TensorOutOfBounds);
+    }
+    if scratch.len() < row_bytes {
+        return Err(TensorError::ScratchTooSmall);
+    }
+    if input.iter().any(|value| !value.is_finite()) {
+        return Err(TensorError::NonFiniteInput);
+    }
     let row_buffer = &mut scratch[..row_bytes];
     for (row, result) in output.iter_mut().enumerate() {
         let position = start + (row as u64) * row_bytes as u64;
-        source.read_exact_at(position, row_buffer).map_err(TensorError::Source)?;
+        source
+            .read_exact_at(position, row_buffer)
+            .map_err(TensorError::Source)?;
         match matvec(format, row_buffer, input, core::slice::from_mut(result)) {
             Ok(()) => {}
             Err(Error::NonFiniteInput) => return Err(TensorError::NonFiniteInput),

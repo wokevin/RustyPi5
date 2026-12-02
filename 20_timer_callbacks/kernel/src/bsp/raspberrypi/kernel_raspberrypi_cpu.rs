@@ -7,7 +7,10 @@
 #[cfg(all(target_arch = "aarch64", feature = "bsp_rpi5"))]
 use crate::cpu::smp::{PsciConduit, PsciRelease};
 
-#[cfg(all(target_arch = "aarch64", any(feature = "bsp_rpi3", feature = "bsp_rpi4")))]
+#[cfg(all(
+    target_arch = "aarch64",
+    any(feature = "bsp_rpi3", feature = "bsp_rpi4")
+))]
 use crate::cpu::smp::SpinTableRelease;
 
 use crate::cpu::smp::{Cpu, CpuId, SmpReleaseMethod};
@@ -15,7 +18,10 @@ use crate::cpu::smp::{Cpu, CpuId, SmpReleaseMethod};
 #[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 use crate::memory::{mmu::MMIODescriptor, Address, Physical};
 #[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
-use core::{mem::MaybeUninit, sync::atomic::{AtomicBool, Ordering}};
+use core::{
+    mem::MaybeUninit,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 //--------------------------------------------------------------------------------------------------
 // Public Definitions
@@ -72,10 +78,10 @@ pub fn cores() -> &'static [Cpu] {
 /// - <https://github.com/qemu/qemu/blob/master/hw/arm/raspi.c>
 #[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 const SPIN_TABLE_MAILBOXES_PHYS: [Option<Address<Physical>>; 4] = [
-    None,                                    // Core 0 (boot core) is never released via spin-table.
-    Some(Address::<Physical>::new(0xE0)),    // Core 1
-    Some(Address::<Physical>::new(0xE8)),    // Core 2
-    Some(Address::<Physical>::new(0xF0)),    // Core 3
+    None,                                 // Core 0 (boot core) is never released via spin-table.
+    Some(Address::<Physical>::new(0xE0)), // Core 1
+    Some(Address::<Physical>::new(0xE8)), // Core 2
+    Some(Address::<Physical>::new(0xF0)), // Core 3
 ];
 
 /// Virtual (mapped) mailbox pointers, populated by `init_smp_mailboxes()` prior to any core
@@ -122,8 +128,9 @@ pub unsafe fn init_smp_mailboxes() -> Result<(), &'static str> {
         }
     }
 
-    core::ptr::addr_of_mut!(SPIN_TABLE_RELEASE)
-        .write(MaybeUninit::new(SpinTableRelease::new(&SPIN_TABLE_MAILBOXES_VIRT)));
+    core::ptr::addr_of_mut!(SPIN_TABLE_RELEASE).write(MaybeUninit::new(SpinTableRelease::new(
+        &SPIN_TABLE_MAILBOXES_VIRT,
+    )));
 
     SPIN_TABLE_MAILBOXES_INIT_DONE.store(true, Ordering::Release);
 

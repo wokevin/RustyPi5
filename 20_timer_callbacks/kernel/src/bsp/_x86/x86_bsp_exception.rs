@@ -6,8 +6,10 @@
 
 /// Asynchronous exception handling.
 pub mod asynchronous {
-    use crate::exception::asynchronous::{interface, IRQContext, IRQHandlerDescriptor};
-    use crate::synchronization::{interface::ReadWriteEx, InitStateLock};
+    use crate::{
+        exception::asynchronous::{interface, IRQContext, IRQHandlerDescriptor},
+        synchronization::{interface::ReadWriteEx, InitStateLock},
+    };
     use core::fmt;
 
     //--------------------------------------------------------------------------------------------------

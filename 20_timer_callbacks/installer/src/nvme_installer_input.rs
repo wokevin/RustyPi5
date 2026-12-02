@@ -12,12 +12,20 @@ pub struct InputLine<'a> {
 impl<'a> InputLine<'a> {
     /// Start collecting into a caller-provided bounded buffer.
     pub fn new(buffer: &'a mut [u8]) -> Self {
-        Self { buffer, length: 0, invalid: false }
+        Self {
+            buffer,
+            length: 0,
+            invalid: false,
+        }
     }
 
     /// Add one non-newline character; return whether it was accepted for echo.
     pub fn push(&mut self, c: char) -> bool {
-        if self.invalid || !c.is_ascii() || !((' '..='~').contains(&c)) || self.length == self.buffer.len() {
+        if self.invalid
+            || !c.is_ascii()
+            || !((' '..='~').contains(&c))
+            || self.length == self.buffer.len()
+        {
             self.invalid = true;
             return false;
         }
@@ -28,7 +36,9 @@ impl<'a> InputLine<'a> {
 
     /// Finish the line, rejecting any control character or overflow.
     pub fn finish(self) -> Result<&'a str, &'static str> {
-        if self.invalid { return Err("Input contains invalid characters or is too long"); }
+        if self.invalid {
+            return Err("Input contains invalid characters or is too long");
+        }
         core::str::from_utf8(&self.buffer[..self.length]).map_err(|_| "Input is not ASCII")
     }
 }
@@ -42,11 +52,18 @@ pub fn validate_pi5_kernel(kernel: &[u8]) -> Result<(), &'static str> {
     let word = |offset| u32::from_le_bytes(kernel[offset..offset + 4].try_into().unwrap());
     let quad = |offset| u64::from_le_bytes(kernel[offset..offset + 8].try_into().unwrap());
     let size = quad(16);
-    if word(0) != 0x1400_0010 || word(4) != 0 || quad(8) != 0x80000
-        || size < kernel.len() as u64 || size & 0xffff != 0
-        || size > 0x4000_0000 - 0x80000 || quad(24) != 6
-        || quad(32) != 0 || quad(40) != 0 || quad(48) != 0
-        || word(56) != 0x644d_5241 || word(60) != 0
+    if word(0) != 0x1400_0010
+        || word(4) != 0
+        || quad(8) != 0x80000
+        || size < kernel.len() as u64
+        || size & 0xffff != 0
+        || size > 0x4000_0000 - 0x80000
+        || quad(24) != 6
+        || quad(32) != 0
+        || quad(40) != 0
+        || quad(48) != 0
+        || word(56) != 0x644d_5241
+        || word(60) != 0
     {
         return Err("Pi 5 kernel Image header is invalid or unsupported");
     }
@@ -64,7 +81,9 @@ pub fn parse_gpt_uuid(text: &str) -> Result<[u8; 16], &'static str> {
     let mut count = 0;
     let mut high = None;
     for (index, &byte) in input.iter().enumerate() {
-        if [8, 13, 18, 23].contains(&index) { continue; }
+        if [8, 13, 18, 23].contains(&index) {
+            continue;
+        }
         let digit = match byte {
             b'0'..=b'9' => byte - b'0',
             b'a'..=b'f' => byte - b'a' + 10,

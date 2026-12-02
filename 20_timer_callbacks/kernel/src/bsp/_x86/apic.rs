@@ -45,7 +45,7 @@ const TRIGGER_EDGE: u32 = 0 << 15;
 /// - The Local APIC MMIO region must be mapped (identity-mapped during this bring-up phase).
 #[inline(always)]
 unsafe fn read_reg(offset: usize) -> u32 {
-	core::ptr::read_volatile((APIC_BASE + offset) as *const u32)
+    core::ptr::read_volatile((APIC_BASE + offset) as *const u32)
 }
 
 /// Write a 32-bit Local APIC register.
@@ -54,7 +54,7 @@ unsafe fn read_reg(offset: usize) -> u32 {
 ///
 /// - The Local APIC MMIO region must be mapped (identity-mapped during this bring-up phase).
 unsafe fn write_reg(offset: usize, value: u32) {
-	core::ptr::write_volatile((APIC_BASE + offset) as *mut u32, value);
+    core::ptr::write_volatile((APIC_BASE + offset) as *mut u32, value);
 }
 
 /// Busy-wait for the ICR's "Delivery Status" bit (12) to clear, indicating the previous IPI write
@@ -64,13 +64,15 @@ unsafe fn write_reg(offset: usize, value: u32) {
 ///
 /// - The Local APIC MMIO region must be mapped.
 unsafe fn wait_for_icr_idle() -> Result<(), &'static str> {
-	const DELIVERY_STATUS_PENDING: u32 = 1 << 12;
+    const DELIVERY_STATUS_PENDING: u32 = 1 << 12;
 
-	for _ in 0..1_000_000 {
-		if read_reg(REG_ICR_LOW) & DELIVERY_STATUS_PENDING == 0 { return Ok(()); }
-		core::hint::spin_loop();
-	}
-	Err("Local APIC command delivery timed out")
+    for _ in 0..1_000_000 {
+        if read_reg(REG_ICR_LOW) & DELIVERY_STATUS_PENDING == 0 {
+            return Ok(());
+        }
+        core::hint::spin_loop();
+    }
+    Err("Local APIC command delivery timed out")
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -90,42 +92,42 @@ unsafe fn wait_for_icr_idle() -> Result<(), &'static str> {
 ///
 /// # Safety
 ///
-/// - `target_apic_id` must identify a genuinely parked AP; sending this to an already-running
-///   core or an invalid ID is undefined behavior on real hardware.
+/// - `target_apic_id` must identify a genuinely parked AP; sending this to an already-running core
+///   or an invalid ID is undefined behavior on real hardware.
 /// - The 16-bit trampoline must already be installed at the physical address implied by `vector`,
 ///   fully set up to transition the AP through real mode -> protected mode -> long mode and then
 ///   jump into its secondary entry point.
 /// - The Local APIC MMIO region must be mapped.
 pub unsafe fn start_core(target_apic_id: u8, vector: u8) -> Result<(), &'static str> {
-	let dest = (target_apic_id as u32) << 24;
-	wait_for_icr_idle()?;
+    let dest = (target_apic_id as u32) << 24;
+    wait_for_icr_idle()?;
 
-	// 1. INIT (deasserted form isn't needed on modern APICs/hypervisors; assert-only is standard
-	//    practice and what Hyper-V expects).
-	write_reg(REG_ICR_HIGH, dest);
-	write_reg(
-		REG_ICR_LOW,
-		DELIVERY_MODE_INIT | LEVEL_ASSERT | TRIGGER_EDGE,
-	);
-	wait_for_icr_idle()?;
+    // 1. INIT (deasserted form isn't needed on modern APICs/hypervisors; assert-only is standard
+    //    practice and what Hyper-V expects).
+    write_reg(REG_ICR_HIGH, dest);
+    write_reg(
+        REG_ICR_LOW,
+        DELIVERY_MODE_INIT | LEVEL_ASSERT | TRIGGER_EDGE,
+    );
+    wait_for_icr_idle()?;
 
-	time::time_manager().spin_for(Duration::from_millis(10));
+    time::time_manager().spin_for(Duration::from_millis(10));
 
-	// 2. First SIPI.
-	write_reg(REG_ICR_HIGH, dest);
-	write_reg(REG_ICR_LOW, DELIVERY_MODE_STARTUP | (vector as u32));
-	wait_for_icr_idle()?;
+    // 2. First SIPI.
+    write_reg(REG_ICR_HIGH, dest);
+    write_reg(REG_ICR_LOW, DELIVERY_MODE_STARTUP | (vector as u32));
+    wait_for_icr_idle()?;
 
-	time::time_manager().spin_for(Duration::from_micros(200));
+    time::time_manager().spin_for(Duration::from_micros(200));
 
-	// 3. Second SIPI (redundant on most modern hardware/hypervisors, but required by spec for
-	//    older/pickier implementations).
-	write_reg(REG_ICR_HIGH, dest);
-	write_reg(REG_ICR_LOW, DELIVERY_MODE_STARTUP | (vector as u32));
-	wait_for_icr_idle()?;
+    // 3. Second SIPI (redundant on most modern hardware/hypervisors, but required by spec for
+    //    older/pickier implementations).
+    write_reg(REG_ICR_HIGH, dest);
+    write_reg(REG_ICR_LOW, DELIVERY_MODE_STARTUP | (vector as u32));
+    wait_for_icr_idle()?;
 
-	time::time_manager().spin_for(Duration::from_micros(200));
-	Ok(())
+    time::time_manager().spin_for(Duration::from_micros(200));
+    Ok(())
 }
 
 #[cfg(feature = "bsp_qemu_x86")]
@@ -139,100 +141,112 @@ pub const NETWORK_TIMER_VECTOR: u8 = 0xF1;
 /// Caller must own the local timer and serialize calibration with other timer use.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn begin_timer_calibration() {
-	unsafe {
-		write_reg(0x320, (1 << 16) | NETWORK_TIMER_VECTOR as u32);
-		write_reg(0x3E0, 3); // Divide by 16.
-		write_reg(0x380, u32::MAX);
-	}
+    unsafe {
+        write_reg(0x320, (1 << 16) | NETWORK_TIMER_VECTOR as u32);
+        write_reg(0x3E0, 3); // Divide by 16.
+        write_reg(0x380, u32::MAX);
+    }
 }
 
 /// Stop the calibration countdown and return the elapsed APIC ticks.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn finish_timer_calibration() -> u32 {
-	unsafe {
-		let elapsed = u32::MAX - read_reg(0x390);
-		write_reg(0x380, 0);
-		elapsed
-	}
+    unsafe {
+        let elapsed = u32::MAX - read_reg(0x390);
+        write_reg(0x380, 0);
+        elapsed
+    }
 }
 
 /// Start periodic local network interrupts with a nonzero calibrated tick count.
 /// Caller must own this CPU's APIC timer.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn start_network_timer(ticks: u32) {
-	assert!(ticks > 0);
-	unsafe {
-		write_reg(0x3E0, 3);
-		write_reg(0x320, (1 << 17) | NETWORK_TIMER_VECTOR as u32);
-		write_reg(0x380, ticks);
-	}
+    assert!(ticks > 0);
+    unsafe {
+        write_reg(0x3E0, 3);
+        write_reg(0x320, (1 << 17) | NETWORK_TIMER_VECTOR as u32);
+        write_reg(0x380, ticks);
+    }
 }
 
 /// Mask and stop the current CPU's network polling timer.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn stop_network_timer() {
-	unsafe {
-		write_reg(0x320, (1 << 16) | NETWORK_TIMER_VECTOR as u32);
-		write_reg(0x380, 0);
-	}
+    unsafe {
+        write_reg(0x320, (1 << 16) | NETWORK_TIMER_VECTOR as u32);
+        write_reg(0x380, 0);
+    }
 }
 
 /// Initialize this CPU's APIC with only the fixed IPI path usable; CPU IRQs stay masked.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn init_local() -> Result<(), &'static str> {
-	super::cpu::hardware_apic_id()?;
-	if !crate::exception::asynchronous::is_local_irq_masked() {
-		return Err("APIC initialization requires masked interrupts");
-	}
-	unsafe {
-		let maximum_lvt = (read_reg(0x30) >> 16) & 0xFF;
-		if maximum_lvt < 3 { return Err("Local APIC lacks required interrupt registers"); }
-		for offset in [0x320, 0x350, 0x360, 0x370] { write_reg(offset, 1 << 16); }
-		if maximum_lvt >= 4 { write_reg(0x340, 1 << 16); }
-		if maximum_lvt >= 5 { write_reg(0x330, 1 << 16); }
-		if maximum_lvt >= 6 { write_reg(0x2F0, 1 << 16); }
-		write_reg(0x80, 0);
-		write_reg(0xF0, (1 << 8) | SPURIOUS_VECTOR as u32);
-	}
-	Ok(())
+    super::cpu::hardware_apic_id()?;
+    if !crate::exception::asynchronous::is_local_irq_masked() {
+        return Err("APIC initialization requires masked interrupts");
+    }
+    unsafe {
+        let maximum_lvt = (read_reg(0x30) >> 16) & 0xFF;
+        if maximum_lvt < 3 {
+            return Err("Local APIC lacks required interrupt registers");
+        }
+        for offset in [0x320, 0x350, 0x360, 0x370] {
+            write_reg(offset, 1 << 16);
+        }
+        if maximum_lvt >= 4 {
+            write_reg(0x340, 1 << 16);
+        }
+        if maximum_lvt >= 5 {
+            write_reg(0x330, 1 << 16);
+        }
+        if maximum_lvt >= 6 {
+            write_reg(0x2F0, 1 << 16);
+        }
+        write_reg(0x80, 0);
+        write_reg(0xF0, (1 << 8) | SPURIOUS_VECTOR as u32);
+    }
+    Ok(())
 }
 
 /// Initialize CPU 0's APIC and mask the legacy PIC for the kernel worker.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn init_kernel_worker() -> Result<(), &'static str> {
-	if super::cpu::current_core_id().raw() != 0 {
-		return Err("Kernel-worker APIC initialization requires CPU 0");
-	}
-	init_local()?;
-	unsafe {
-		core::arch::asm!("out dx, al", in("dx") 0x21u16, in("al") 0xFFu8,
+    if super::cpu::current_core_id().raw() != 0 {
+        return Err("Kernel-worker APIC initialization requires CPU 0");
+    }
+    init_local()?;
+    unsafe {
+        core::arch::asm!("out dx, al", in("dx") 0x21u16, in("al") 0xFFu8,
 			options(nomem, nostack, preserves_flags));
-		core::arch::asm!("out dx, al", in("dx") 0xA1u16, in("al") 0xFFu8,
+        core::arch::asm!("out dx, al", in("dx") 0xA1u16, in("al") 0xFFu8,
 			options(nomem, nostack, preserves_flags));
-	}
-	Ok(())
+    }
+    Ok(())
 }
 
 /// Send a fixed wakeup IPI to the target APIC ID with bounded delivery polling.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn notify_kernel(target: u8) -> Result<(), &'static str> {
-	use crate::exception::asynchronous;
-	super::cpu::hardware_apic_id()?;
-	let saved = asynchronous::local_irq_mask_save();
-	let result = unsafe {
-		(|| {
-			wait_for_icr_idle()?;
-			write_reg(REG_ICR_HIGH, (target as u32) << 24);
-			write_reg(REG_ICR_LOW, KERNEL_WAKE_VECTOR as u32);
-			wait_for_icr_idle()
-		})()
-	};
-	asynchronous::local_irq_restore(saved);
-	result
+    use crate::exception::asynchronous;
+    super::cpu::hardware_apic_id()?;
+    let saved = asynchronous::local_irq_mask_save();
+    let result = unsafe {
+        (|| {
+            wait_for_icr_idle()?;
+            write_reg(REG_ICR_HIGH, (target as u32) << 24);
+            write_reg(REG_ICR_LOW, KERNEL_WAKE_VECTOR as u32);
+            wait_for_icr_idle()
+        })()
+    };
+    asynchronous::local_irq_restore(saved);
+    result
 }
 
 /// Acknowledge the current local APIC interrupt.
 #[cfg(feature = "bsp_qemu_x86")]
 pub fn end_of_interrupt() {
-	unsafe { write_reg(0xB0, 0); }
+    unsafe {
+        write_reg(0xB0, 0);
+    }
 }

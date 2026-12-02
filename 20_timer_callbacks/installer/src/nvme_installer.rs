@@ -86,7 +86,8 @@ const ROOT_TYPE: [u8; 16] = [
 const BOOT_TYPE: [u8; 16] = [
     0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b,
 ];
-const CONFIG: &[u8] = b"arm_64bit=1\nos_check=0\nkernel=kernel8.img\ndevice_tree=rpi5.dtb\nenable_uart=1\n";
+const CONFIG: &[u8] =
+    b"arm_64bit=1\nos_check=0\nkernel=kernel8.img\ndevice_tree=rpi5.dtb\nenable_uart=1\n";
 
 #[derive(Clone, Copy)]
 struct RootEntry {
@@ -234,7 +235,12 @@ pub struct InstallPlan<'a> {
 impl<'a> InstallPlan<'a> {
     /// Validate geometry, GPT IDs, kernel header and device-tree size.
     /// Callers must also validate the device tree and payload provenance.
-    pub fn new(sectors: u64, kernel: &'a [u8], device_tree: &'a [u8], ids: InstallIds) -> Result<Self, &'static str> {
+    pub fn new(
+        sectors: u64,
+        kernel: &'a [u8],
+        device_tree: &'a [u8],
+        ids: InstallIds,
+    ) -> Result<Self, &'static str> {
         if sectors < ROOT_START + ROOT_SECTORS + 33 {
             return Err("NVMe namespace is too small for the installation layout");
         }
@@ -247,7 +253,10 @@ impl<'a> InstallPlan<'a> {
         {
             return Err("Installation GPT identifiers must be distinct and nonzero");
         }
-        if kernel.len() > u32::MAX as usize || device_tree.is_empty() || device_tree.len() > 2 * 1024 * 1024 {
+        if kernel.len() > u32::MAX as usize
+            || device_tree.is_empty()
+            || device_tree.len() > 2 * 1024 * 1024
+        {
             return Err("Invalid Pi 5 boot payload size");
         }
         nvme_installer_input::validate_pi5_kernel(kernel)?;
@@ -346,7 +355,8 @@ impl<'a> InstallPlan<'a> {
                 2 | 3 => 0x0fff_ffff,
                 c if c >= 4 && c < 4 + self.kernel_clusters + self.device_tree_clusters => {
                     if c + 1 == 4 + self.kernel_clusters
-                        || c + 1 == 4 + self.kernel_clusters + self.device_tree_clusters {
+                        || c + 1 == 4 + self.kernel_clusters + self.device_tree_clusters
+                    {
                         0x0fff_ffff
                     } else {
                         (c + 1) as u32
@@ -418,7 +428,10 @@ impl<'a> InstallPlan<'a> {
         for (i, chunk) in self.device_tree.chunks(512).enumerate() {
             let mut data = [0; 512];
             data[..chunk.len()].copy_from_slice(chunk);
-            emit(BOOT_START + DATA_START + 2 + self.kernel_clusters + i as u64, &data)?;
+            emit(
+                BOOT_START + DATA_START + 2 + self.kernel_clusters + i as u64,
+                &data,
+            )?;
         }
         let data_blocks = ROOT_ENTRIES
             .iter()

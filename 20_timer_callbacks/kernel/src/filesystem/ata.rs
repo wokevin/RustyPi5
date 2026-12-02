@@ -106,7 +106,10 @@ impl Ata {
         }
         let command_sets = u16::from_le_bytes([identify[166], identify[167]]);
         let flush_supported = command_sets & 0xc000 == 0x4000 && command_sets & 0x1000 != 0;
-        Ok(Self { sectors, flush_supported })
+        Ok(Self {
+            sectors,
+            flush_supported,
+        })
     }
 }
 
@@ -138,14 +141,22 @@ impl SectorRead for Ata {
         wait(false)
     }
 
-    fn write_data_sector(&mut self, start: u64, end: u64, lba: u64, data: &[u8; 512]) -> Result<(), &'static str> {
+    fn write_data_sector(
+        &mut self,
+        start: u64,
+        end: u64,
+        lba: u64,
+        data: &[u8; 512],
+    ) -> Result<(), &'static str> {
         if start.checked_add(88).map_or(true, |first| lba < first) || lba >= end {
             return Err("IDE write outside filesystem data region");
         }
         self.write_sector(lba, data)
     }
 
-    fn flush_data(&mut self) -> Result<(), &'static str> { self.flush() }
+    fn flush_data(&mut self) -> Result<(), &'static str> {
+        self.flush()
+    }
 
     fn prepare_mount(&mut self, start: u64, end: u64) -> Result<(), &'static str> {
         let mut marker = [0; 512];
@@ -163,9 +174,13 @@ impl SectorRead for Ata {
 
 impl Ata {
     fn write_sector(&mut self, lba: u64, data: &[u8; 512]) -> Result<(), &'static str> {
-        if lba >= self.sectors { return Err("IDE write outside disk"); }
+        if lba >= self.sectors {
+            return Err("IDE write outside disk");
+        }
         wait(false)?;
-        unsafe { out(0x1f6, 0xe0 | ((lba >> 24) as u8 & 15)); }
+        unsafe {
+            out(0x1f6, 0xe0 | ((lba >> 24) as u8 & 15));
+        }
         delay();
         wait(false)?;
         unsafe {
@@ -179,16 +194,22 @@ impl Ata {
         wait(true)?;
         for pair in data.chunks_exact(2) {
             let word = u16::from_le_bytes([pair[0], pair[1]]);
-            unsafe { asm!("out dx, ax", in("dx") 0x1f0u16, in("ax") word, options(nomem, nostack, preserves_flags)); }
+            unsafe {
+                asm!("out dx, ax", in("dx") 0x1f0u16, in("ax") word, options(nomem, nostack, preserves_flags));
+            }
         }
         delay();
         wait(false)
     }
 
     fn flush(&mut self) -> Result<(), &'static str> {
-        if !self.flush_supported { return Err("ATA disk does not support cache flush"); }
+        if !self.flush_supported {
+            return Err("ATA disk does not support cache flush");
+        }
         wait(false)?;
-        unsafe { out(0x1f7, 0xe7); }
+        unsafe {
+            out(0x1f7, 0xe7);
+        }
         delay();
         wait(false)
     }
@@ -197,25 +218,48 @@ impl Ata {
     pub(super) fn check_writable(&mut self, start: u64) -> Result<(), &'static str> {
         let mut marker = [0; 512];
         self.read_sector(start + 1, &mut marker)?;
-        if marker != journal_marker() { return Err("Filesystem is read-only: journal not enabled"); }
-        if !self.flush_supported { return Err("ATA disk does not support cache flush"); }
+        if marker != journal_marker() {
+            return Err("Filesystem is read-only: journal not enabled");
+        }
+        if !self.flush_supported {
+            return Err("ATA disk does not support cache flush");
+        }
         Ok(())
     }
 
     /// Recover the journal and commit up to four filesystem sector replacements.
     ///
     /// An error can leave a committed record to be replayed on the next mount.
-    pub(super) fn commit(&mut self, start: u64, end: u64, changes: &[super::mkdir_test::Change]) -> Result<(), &'static str> {
-        if changes.is_empty() || changes.len() > 4 { return Err("Invalid transaction size"); }
+    pub(super) fn commit(
+        &mut self,
+        start: u64,
+        end: u64,
+        changes: &[super::mkdir_test::Change],
+    ) -> Result<(), &'static str> {
+        if changes.is_empty() || changes.len() > 4 {
+            return Err("Invalid transaction size");
+        }
         self.check_writable(start)?;
         let mut disk = JournalDisk { disk: self, start };
         let mut journal = write_journal::Journal::new(&disk, start, end, start + 2)?;
         journal.recover(&mut disk)?;
         let mut entries = [
-            write_journal::Change { sector: 0, data: [0; 512] },
-            write_journal::Change { sector: 0, data: [0; 512] },
-            write_journal::Change { sector: 0, data: [0; 512] },
-            write_journal::Change { sector: 0, data: [0; 512] },
+            write_journal::Change {
+                sector: 0,
+                data: [0; 512],
+            },
+            write_journal::Change {
+                sector: 0,
+                data: [0; 512],
+            },
+            write_journal::Change {
+                sector: 0,
+                data: [0; 512],
+            },
+            write_journal::Change {
+                sector: 0,
+                data: [0; 512],
+            },
         ];
         for (entry, change) in entries.iter_mut().zip(changes) {
             entry.sector = change.sector;
@@ -231,18 +275,28 @@ struct JournalDisk<'a> {
 }
 
 impl write_journal::Disk for JournalDisk<'_> {
-    fn sectors(&self) -> u64 { self.disk.sectors }
+    fn sectors(&self) -> u64 {
+        self.disk.sectors
+    }
     fn read(&mut self, sector: u64, data: &mut [u8; 512]) -> Result<(), &'static str> {
         self.disk.read_sector(sector, data)
     }
     fn write(&mut self, sector: u64, data: &[u8; 512]) -> Result<(), &'static str> {
-        let relative = sector.checked_sub(self.start).ok_or("Write outside filesystem metadata")?;
-        if relative != 0 && relative != 8 && !(2..=6).contains(&relative)
-            && !(16..24).contains(&relative) && !(24..88).contains(&relative)
-            && relative < 88 {
+        let relative = sector
+            .checked_sub(self.start)
+            .ok_or("Write outside filesystem metadata")?;
+        if relative != 0
+            && relative != 8
+            && !(2..=6).contains(&relative)
+            && !(16..24).contains(&relative)
+            && !(24..88).contains(&relative)
+            && relative < 88
+        {
             return Err("Write outside filesystem data or metadata");
         }
         self.disk.write_sector(sector, data)
     }
-    fn flush(&mut self) -> Result<(), &'static str> { self.disk.flush() }
+    fn flush(&mut self) -> Result<(), &'static str> {
+        self.disk.flush()
+    }
 }

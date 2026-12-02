@@ -5,9 +5,9 @@
 //! x86_64 kernel entry point.
 //!
 //! This is the target the `Shims/hyperv-shim` UEFI loader jumps to after calling
-//! `ExitBootServices()`. Unlike the AArch64 path (`_arch/aarch64/cpu/kernel_aarch64_boot.s`), there is no
-//! separate assembly stage here yet — the shim is expected to have already set up a valid stack
-//! before jumping here, since UEFI leaves us in long mode with paging already enabled by the
+//! `ExitBootServices()`. Unlike the AArch64 path (`_arch/aarch64/cpu/kernel_aarch64_boot.s`), there
+//! is no separate assembly stage here yet — the shim is expected to have already set up a valid
+//! stack before jumping here, since UEFI leaves us in long mode with paging already enabled by the
 //! firmware (identity-mapped or otherwise, to be reconciled once our own paging is implemented).
 //!
 //! # TODO
@@ -35,28 +35,28 @@ use core::arch::asm;
 ///   skeleton only.
 #[no_mangle]
 pub unsafe extern "sysv64" fn _start(_rsdp_addr: usize, _framebuffer_info_addr: usize) -> ! {
-	#[allow(unreachable_code)]
-	{
-		extern "Rust" {
-			fn kernel_init() -> !;
-		}
+    #[allow(unreachable_code)]
+    {
+        extern "Rust" {
+            fn kernel_init() -> !;
+        }
 
-		crate::bsp::acpi::set_rsdp_addr(_rsdp_addr);
-		crate::bsp::video::set_framebuffer_info_addr(_framebuffer_info_addr);
+        crate::bsp::acpi::set_rsdp_addr(_rsdp_addr);
+        crate::bsp::video::set_framebuffer_info_addr(_framebuffer_info_addr);
 
-		kernel_init()
-	}
+        kernel_init()
+    }
 }
 
 /// Secondary-core entry point.
 ///
-/// Unlike the AArch64 path (`_start_secondary` in `kernel_aarch64_boot.s`), this needs no EL-check, BSS zeroing,
-/// or MMU-enable step: by the time `bsp::hyperv_x86::trampoline`'s real-mode code reaches this
-/// point, the AP is already running in 64-bit long mode, using the boot core's page tables and
-/// GDT, with `RSP` already pointing at this core's reserved stack (all set up directly by the
-/// trampoline — see its `lm_entry` — since there is no equivalent of AArch64's post-PSCI/spin-table
-/// "MMU-disabled" intermediate state on x86_64's INIT-SIPI-SIPI mechanism once the trampoline has
-/// done its job).
+/// Unlike the AArch64 path (`_start_secondary` in `kernel_aarch64_boot.s`), this needs no EL-check,
+/// BSS zeroing, or MMU-enable step: by the time `bsp::hyperv_x86::trampoline`'s real-mode code
+/// reaches this point, the AP is already running in 64-bit long mode, using the boot core's page
+/// tables and GDT, with `RSP` already pointing at this core's reserved stack (all set up directly
+/// by the trampoline — see its `lm_entry` — since there is no equivalent of AArch64's
+/// post-PSCI/spin-table "MMU-disabled" intermediate state on x86_64's INIT-SIPI-SIPI mechanism once
+/// the trampoline has done its job).
 ///
 /// # Safety
 ///
@@ -65,9 +65,9 @@ pub unsafe extern "sysv64" fn _start(_rsdp_addr: usize, _framebuffer_info_addr: 
 /// - `RSP` must already be valid (set by the trampoline) before this is reached.
 #[no_mangle]
 pub unsafe extern "sysv64" fn _start_secondary() -> ! {
-	extern "Rust" {
-		fn kernel_init_secondary() -> !;
-	}
+    extern "Rust" {
+        fn kernel_init_secondary() -> !;
+    }
 
-	kernel_init_secondary()
+    kernel_init_secondary()
 }

@@ -26,20 +26,38 @@ pub(crate) fn prepare(
     if path.is_empty() || path.len() > 127 {
         return Err("Invalid path (maximum 127 ASCII bytes)");
     }
-    let component = path.split(|byte| *byte == b'/').filter(|part| !part.is_empty()).last();
+    let component = path
+        .split(|byte| *byte == b'/')
+        .filter(|part| !part.is_empty())
+        .last();
     if component == Some(&b"."[..]) || component == Some(&b".."[..]) {
         return Err("Cannot remove . or ..");
     }
     let inode = fs.lookup(disk, cwd, path, user)?;
-    if inode == 0 { return Err(UNAVAILABLE); }
-    if inode == cwd { return Err("Cannot remove current directory"); }
+    if inode == 0 {
+        return Err(UNAVAILABLE);
+    }
+    if inode == cwd {
+        return Err("Cannot remove current directory");
+    }
     let node = fs.authorized_node(disk, inode, user)?;
     if node.directory != directory {
-        return Err(if directory { "Not a directory" } else { "Not a regular file" });
+        return Err(if directory {
+            "Not a directory"
+        } else {
+            "Not a regular file"
+        });
     }
     let parent = fs.authorized_node(disk, node.parent, user)?;
-    let shift = if parent.uid == user.uid { 6 } else if parent.gid == user.gid { 3 } else { 0 };
-    if !parent.directory || (parent.mode >> shift) & 7 != 7
+    let shift = if parent.uid == user.uid {
+        6
+    } else if parent.gid == user.gid {
+        3
+    } else {
+        0
+    };
+    if !parent.directory
+        || (parent.mode >> shift) & 7 != 7
         || (parent.mode & 0o1000 != 0 && user.uid != parent.uid && user.uid != node.uid)
     {
         return Err(UNAVAILABLE);
@@ -55,10 +73,22 @@ pub(crate) fn prepare(
     }
 
     let mut changes = [
-        Change { sector: fs.start + 24 + inode as u64 / 4, data: [0; 512] },
-        Change { sector: fs.start + 8, data: [0; 512] },
-        Change { sector: 0, data: [0; 512] },
-        Change { sector: 0, data: [0; 512] },
+        Change {
+            sector: fs.start + 24 + inode as u64 / 4,
+            data: [0; 512],
+        },
+        Change {
+            sector: fs.start + 8,
+            data: [0; 512],
+        },
+        Change {
+            sector: 0,
+            data: [0; 512],
+        },
+        Change {
+            sector: 0,
+            data: [0; 512],
+        },
     ];
     disk.read_sector(changes[0].sector, &mut changes[0].data)?;
     disk.read_sector(changes[1].sector, &mut changes[1].data)?;
@@ -79,19 +109,30 @@ pub(crate) fn prepare(
     let mut block_sectors = [0u64; 2];
     if !node.directory && node.size != 0 {
         let blocks = node.size.checked_add(4095).ok_or("File size overflow")? / 4096;
-        let end = node.first.checked_add(blocks).ok_or("File extent overflow")?;
+        let end = node
+            .first
+            .checked_add(blocks)
+            .ok_or("File extent overflow")?;
         if end > fs.blocks {
             return Err("Out-of-range file extent");
         }
         for block in node.first..end {
             let sector = fs.start + 16 + block / 4096;
-            let index = match block_sectors[..count - 2].iter().position(|&lba| lba == sector) {
+            let index = match block_sectors[..count - 2]
+                .iter()
+                .position(|&lba| lba == sector)
+            {
                 Some(index) => index,
                 None => {
-                    if count >= changes.len() { return Err("Too many block bitmap sectors"); }
+                    if count >= changes.len() {
+                        return Err("Too many block bitmap sectors");
+                    }
                     let index = count - 2;
                     block_sectors[index] = sector;
-                    changes[count] = Change { sector, data: [0; 512] };
+                    changes[count] = Change {
+                        sector,
+                        data: [0; 512],
+                    };
                     disk.read_sector(sector, &mut changes[count].data)?;
                     count += 1;
                     index

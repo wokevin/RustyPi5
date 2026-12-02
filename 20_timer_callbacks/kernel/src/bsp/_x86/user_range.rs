@@ -6,7 +6,9 @@ pub(super) fn contains(address: usize, length: usize, start: usize, end: usize) 
     address != 0
         && start <= end
         && address >= start
-        && address.checked_add(length).map_or(false, |limit| limit <= end)
+        && address
+            .checked_add(length)
+            .map_or(false, |limit| limit <= end)
 }
 
 #[cfg(test)]

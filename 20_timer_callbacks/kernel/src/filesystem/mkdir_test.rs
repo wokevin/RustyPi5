@@ -29,7 +29,9 @@ pub(crate) fn prepare_file(
     path: &[u8],
     user: Identity,
 ) -> Result<[Change; 3], &'static str> {
-    if path.last() == Some(&b'/') { return Err("Invalid file name"); }
+    if path.last() == Some(&b'/') {
+        return Err("Invalid file name");
+    }
     prepare_entry(fs, disk, cwd, path, user, false)
 }
 
@@ -42,19 +44,37 @@ fn prepare_entry(
     directory: bool,
 ) -> Result<[Change; 3], &'static str> {
     if path.is_empty() || path.len() > 127 || !path.iter().all(|b| (b'!'..=b'~').contains(b)) {
-        return Err(if directory { "Invalid directory path" } else { "Invalid file path" });
+        return Err(if directory {
+            "Invalid directory path"
+        } else {
+            "Invalid file path"
+        });
     }
-    let end = path.iter().rposition(|b| *b != b'/').ok_or("Invalid directory name")? + 1;
+    let end = path
+        .iter()
+        .rposition(|b| *b != b'/')
+        .ok_or("Invalid directory name")?
+        + 1;
     let path = &path[..end];
     let start = path.iter().rposition(|b| *b == b'/').map_or(0, |i| i + 1);
     let name = &path[start..];
     if name.is_empty() || name.len() > 63 || name == b"." || name == b".." {
         return Err("Invalid directory name");
     }
-    let parent_path = if start == 0 { &b"."[..] } else { &path[..start] };
+    let parent_path = if start == 0 {
+        &b"."[..]
+    } else {
+        &path[..start]
+    };
     let parent = fs.lookup(disk, cwd, parent_path, user)?;
     let node = fs.authorized_node(disk, parent, user)?;
-    let shift = if node.uid == user.uid { 6 } else if node.gid == user.gid { 3 } else { 0 };
+    let shift = if node.uid == user.uid {
+        6
+    } else if node.gid == user.gid {
+        3
+    } else {
+        0
+    };
     if !node.directory || (node.mode >> shift) & 7 != 7 {
         return Err(UNAVAILABLE);
     }
@@ -67,9 +87,18 @@ fn prepare_entry(
     if fs.count >= 256 {
         return Err("No free inode slots");
     }
-    let mut bitmap = Change { sector: fs.start + 8, data: [0; 512] };
-    let mut inode = Change { sector: fs.start + 24 + fs.count as u64 / 4, data: [0; 512] };
-    let mut superblock = Change { sector: fs.start, data: [0; 512] };
+    let mut bitmap = Change {
+        sector: fs.start + 8,
+        data: [0; 512],
+    };
+    let mut inode = Change {
+        sector: fs.start + 24 + fs.count as u64 / 4,
+        data: [0; 512],
+    };
+    let mut superblock = Change {
+        sector: fs.start,
+        data: [0; 512],
+    };
     disk.read_sector(bitmap.sector, &mut bitmap.data)?;
     disk.read_sector(inode.sector, &mut inode.data)?;
     disk.read_sector(superblock.sector, &mut superblock.data)?;
