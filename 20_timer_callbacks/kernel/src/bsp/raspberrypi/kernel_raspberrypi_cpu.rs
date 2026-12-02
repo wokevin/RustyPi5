@@ -84,7 +84,7 @@ const SPIN_TABLE_MAILBOXES_PHYS: [Option<Address<Physical>>; 4] = [
 static mut SPIN_TABLE_MAILBOXES_VIRT: [Option<*mut u64>; 4] = [None, None, None, None];
 
 #[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
-static SPIN_TABLE_RELEASE: MaybeUninit<SpinTableRelease> = MaybeUninit::uninit();
+static mut SPIN_TABLE_RELEASE: MaybeUninit<SpinTableRelease> = MaybeUninit::uninit();
 
 #[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 static SPIN_TABLE_MAILBOXES_INIT_DONE: AtomicBool = AtomicBool::new(false);
@@ -122,10 +122,8 @@ pub unsafe fn init_smp_mailboxes() -> Result<(), &'static str> {
         }
     }
 
-    SPIN_TABLE_RELEASE
-        .as_ptr()
-        .cast_mut()
-        .write(SpinTableRelease::new(&SPIN_TABLE_MAILBOXES_VIRT));
+    core::ptr::addr_of_mut!(SPIN_TABLE_RELEASE)
+        .write(MaybeUninit::new(SpinTableRelease::new(&SPIN_TABLE_MAILBOXES_VIRT)));
 
     SPIN_TABLE_MAILBOXES_INIT_DONE.store(true, Ordering::Release);
 

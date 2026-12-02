@@ -4,7 +4,7 @@
 //! They cover default-deny policy, ARP/UDP validation, checksums, one-shot replies,
 //! timeouts, cancellation, bounded polling, and device/policy error propagation.
 
-#[path = "..\\kernel\\src\\network.rs"]
+#[path = "../kernel/src/network.rs"]
 mod network;
 
 use network::stack::*;

@@ -345,6 +345,7 @@ define KERNEL_TEST_RUNNER
 
     cp "$$TEST_ELF" "$$TEST_PATCHED"
     $(EXEC_TT_TOOL) $(BSP) "$$TEST_PATCHED"
+    $(PYTHON) -B tools/patch_arm_test_symbols.py "$$TEST_PATCHED"
     $(OBJCOPY_CMD) "$$TEST_PATCHED" "$$TEST_BINARY"
     $(EXEC_TEST_DISPATCH) $(EXEC_QEMU) $(QEMU_TEST_ARGS) -kernel "$$TEST_BINARY"
 endef

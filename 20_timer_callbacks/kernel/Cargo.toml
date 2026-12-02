@@ -72,3 +72,33 @@ test = true
 name = "RustyPi5"
 path = "src/main.rs"
 test = false
+
+[[test]]
+name = "00_console_sanity"
+path = "tests/00_console_sanity.rs"
+harness = false
+
+[[test]]
+name = "02_exception_sync_page_fault"
+path = "tests/02_exception_sync_page_fault.rs"
+harness = false
+
+[[test]]
+name = "03_exception_restore_sanity"
+path = "tests/03_exception_restore_sanity.rs"
+harness = false
+
+[[test]]
+name = "05_backtrace_sanity"
+path = "tests/05_backtrace_sanity.rs"
+harness = false
+
+[[test]]
+name = "06_backtrace_invalid_frame"
+path = "tests/06_backtrace_invalid_frame.rs"
+harness = false
+
+[[test]]
+name = "07_backtrace_invalid_link"
+path = "tests/07_backtrace_invalid_link.rs"
+harness = false

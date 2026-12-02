@@ -6,6 +6,7 @@
 //! does not map firmware memory, translate bus addresses, or configure devices.
 
 const HEADER_SIZE: usize = 40;
+/// Maximum accepted flattened device-tree size in bytes.
 pub const MAX_SIZE: usize = 2 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
 
@@ -38,7 +39,12 @@ pub enum Event<'a> {
     /// A node ends.
     EndNode,
     /// A property name and its uninterpreted binary value.
-    Property { name: &'a [u8], value: &'a [u8] },
+    Property {
+        /// Property name from the strings block.
+        name: &'a [u8],
+        /// Uninterpreted property bytes from the structure block.
+        value: &'a [u8],
+    },
 }
 
 /// A structurally checked flattened device-tree blob.

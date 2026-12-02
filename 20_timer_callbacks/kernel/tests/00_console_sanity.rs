@@ -22,13 +22,14 @@ unsafe fn kernel_init() -> ! {
     memory::init();
     bsp::driver::qemu_bring_up_console();
 
-    // Handshake
+    // Signal that UART initialization has completed before the host sends input.
+    print!("READY");
     assert_eq!(console().read_char(), 'A');
     assert_eq!(console().read_char(), 'B');
     assert_eq!(console().read_char(), 'C');
     print!("OK1234");
 
-    // 6
+    // 11
     print!("{}", console().chars_written());
 
     // 3

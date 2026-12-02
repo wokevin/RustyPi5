@@ -39,12 +39,12 @@ class DispatcherTests(unittest.TestCase):
                 self.assertIn(expected, result.stdout)
 
     def test_console_handshake_and_buffered_order(self):
-        script = ("import sys,time; data=sys.stdin.buffer.read(3); "
-                  "assert data == b'ABC'; sys.stdout.write('OK123463'); "
-                  "sys.stdout.flush(); time.sleep(30)")
+        script = ("import sys,time; sys.stdout.write('READY'); sys.stdout.flush(); "
+                  "data=sys.stdin.buffer.read(3); assert data == b'ABC'; "
+                  "sys.stdout.write('OK1234113'); sys.stdout.flush(); time.sleep(30)")
         result = cli(script, 'target/deps/00_console_sanity-a1b2.img', ROOT / '20_timer_callbacks')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.count('[ok]'), 3)
+        self.assertEqual(result.stdout.count('[ok]'), 4)
 
     def test_regex_and_literal_backtrace_fixtures(self):
         cases = [

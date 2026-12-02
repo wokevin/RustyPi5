@@ -53,6 +53,7 @@ fn boot_argument_matches_qemu_entry_register() {
 }
 
 /// Exercise spin-table release and distinct secondary stacks on QEMU Pi 3.
+/// Regression: release state written through an immutable static returned InvalidCoreId.
 #[cfg(all(feature = "bsp_rpi3", feature = "qemu"))]
 #[kernel_test]
 fn secondary_cpus_start_on_their_own_stacks() {

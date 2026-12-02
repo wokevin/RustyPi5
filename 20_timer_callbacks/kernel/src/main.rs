@@ -9,6 +9,8 @@
 
 //! The `kernel` binary.
 
+// The binary name is part of the existing build and boot tooling.
+#![allow(non_snake_case)]
 #![feature(format_args_nl)]
 #![feature(abi_x86_interrupt)]
 #![cfg_attr(not(feature = "bsp_host"), no_main)]

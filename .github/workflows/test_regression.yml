@@ -1,0 +1,28 @@
+name: Regression-Tests
+
+on:
+    push:
+        branches:
+            - master
+    pull_request:
+        branches:
+            - master
+    schedule:
+        - cron: "0 5 * * *"
+    workflow_dispatch:
+
+jobs:
+    regression:
+        name: Portable regression (${{ matrix.os }})
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-22.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: "3.11"
+            - name: Run portable regression suite
+              run: python -B 20_timer_callbacks/tools/run_test_suite.py regression

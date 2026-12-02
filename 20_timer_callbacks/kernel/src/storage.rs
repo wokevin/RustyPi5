@@ -26,6 +26,7 @@ pub(crate) struct StorageRange<'a, D: BlockDevice> {
 
 impl<'a, D: BlockDevice> StorageRange<'a, D> {
     /// Borrow a nonempty range fully contained in the device.
+    #[allow(dead_code)] // Reserved for future storage services; exercised by host tests.
     pub(crate) fn new(device: &'a mut D, start: u64, length: u64) -> Result<Self, &'static str> {
         let end = start.checked_add(length).ok_or("Storage range overflow")?;
         if length == 0 || end > device.sectors() {

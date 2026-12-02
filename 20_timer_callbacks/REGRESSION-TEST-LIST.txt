@@ -14,6 +14,27 @@ that it passed today. Details and additional cases are in the named files.
 Use a disposable image, never a physical drive, for the disk tests. Host fixtures,
 in-memory overlays and emulators are not evidence that physical hardware works.
 
+PORTABLE SUITES AND MERGE GATE
+------------------------------
+Run from the repository root on Windows or Linux with Python 3, the repository
+Rust toolchain, and host Python dependencies installed:
+  python -m pip install -r requirements.txt
+  python -B 20_timer_callbacks/tools/run_test_suite.py unit
+  python -B 20_timer_callbacks/tools/run_test_suite.py integration
+  python -B 20_timer_callbacks/tools/run_test_suite.py regression
+
+The unit suite runs the model packages, standalone host tests, and host tooling
+checks. Integration runs the installer tests and filesystem/storage tests against
+an automatically created disposable image. Regression reruns the model and
+installer package tests and disk-image format/update tests. These suites are a
+selected subset of this inventory; they do not run the QEMU x86 guest tests or
+verify physical Pi hardware. GitHub Actions also retains its existing ARM checks.
+The portable suites run on both Windows and Linux in Actions. To block merging
+on integration failures, configure the GitHub branch protection or ruleset for
+master to require the `Integration required` status check and require pull
+requests. Direct pushes and administrators may bypass rules unless configured
+otherwise. Local commits are not blocked by these workflows.
+
 MODEL FILE ACCESS AND COMPUTATION
 ---------------------------------
 20_timer_callbacks/tests/integration/filesystem_tests.rs, enabled with
@@ -342,6 +363,10 @@ kernel/src/bsp/_x86/user_range.rs:
 20_timer_callbacks/kernel/tests/09_boot_firmware_argument.rs:
 - boot_argument_matches_qemu_entry_register, secondary_cpus_start_on_their_own_stacks,
   boot_stack_is_above_low_memory_and_has_a_guard: boot handoff and stack safety.
+  RESOLVED FAILURE (2026-12-02, QEMU Pi 3, 4 CPUs):
+  secondary_cpus_start_on_their_own_stacks reported InvalidCoreId for CPUs 1-3
+  because release state was written through an immutable static. The corrected
+  mutable initialization passed this QEMU test; retain it as a regression check.
   Missing: Pi 5 physical firmware handoff and real multicore boot.
 
 20_timer_callbacks/kernel/tests/00_console_sanity.rs: QEMU serial RX/TX and
@@ -365,6 +390,9 @@ Why: timers and delays underpin scheduling and I/O timeouts. Missing: direct
 callback order, periodic requeue/cadence, cancellation, reentrancy, interrupt
 programming and real Pi timing. The documented Once 5 boot output is an
 output-level check, not a granular callback correctness test.
+KNOWN FAILURE (2026-12-02): QEMU Pi 3 boot panics during DWC2 USB core soft
+reset before reaching Once 5. The root cause is not yet confirmed; the boot test
+remains enabled. See kernel/tests/kernel_boot_test_string.py.
 
 NETWORK AND USER INTERFACES
 ----------------------------
@@ -422,6 +450,18 @@ logging and deployment; these capabilities are not implemented.
 
 HOST TEST AND DEVELOPER TOOLS
 -----------------------------
+20_timer_callbacks/tests/test_run_test_suite.py:
+- test_dispatches_the_requested_suite: the selected suite is called.
+- test_failed_test_returns_nonzero: test failures fail the runner.
+- test_missing_tool_returns_nonzero: missing tools fail the runner.
+- test_subprocess_failure_is_not_ignored: command errors propagate.
+20_timer_callbacks/tests/test_arm_test_symbols.py:
+- test_patches_symbol_blob_and_counter: writes the symbol section and count.
+- test_oversized_blob_never_modifies_image: rejects data exceeding the reservation.
+- test_rejects_wrong_architecture_without_modifying_image: rejects unsupported ELF.
+- test_demangler_failure_does_not_modify_image: tool failures cannot partially patch.
+  Missing: malformed ELF variants and toolchain versions beyond the pinned target.
+
 common/tests/test_dispatch.py (fake subprocesses, not hardware):
 - test_boot_for_both_projects_and_argument_forwarding: arguments and boot fixtures.
 - test_console_handshake_and_buffered_order: console protocol and ordering.
@@ -488,6 +528,13 @@ other exact commands and prerequisites. Do not treat a compile check as a run.
 
 LATEST VALIDATION
 -----------------
+2026-12-02: Portable unit, integration and regression suites passed on Windows.
+The strict Pi 3 kernel and all ARM test binaries compiled; the library test
+binary and all 10 integration binaries passed in QEMU using generated symbols.
+The normal QEMU Pi 3 boot test failed at DWC2 USB reset before reaching Once 5;
+the test fixture contains a KNOWN FAILURE comment and is not skipped. GitHub
+Actions and the Linux matrix have not yet been run with these changes.
+
 2026-11-29: The directly compiled device-tree test file passed (10 passed, 1
 ignored). `python -B tools/test_build_pi5_installer.py` passed (4/4), and `cargo
 test --offline -p rustypi5-installer` passed (14/14): 3 bridge, 4 input/payload,

@@ -1497,10 +1497,12 @@ unsafe fn probe_firmware_pcie_inner(
 /// than on real hardware due to QEMU's abstractions.
 #[cfg(feature = "test_build")]
 pub fn qemu_bring_up_console() {
-    use crate::cpu;
+    use crate::{cpu, driver::interface::DeviceDriver};
 
     unsafe {
         instantiate_uart().unwrap_or_else(|_| cpu::qemu_exit_failure());
-        console::register_console(PL011_UART.assume_init_ref());
+        let uart = PL011_UART.assume_init_ref();
+        uart.init().unwrap_or_else(|_| cpu::qemu_exit_failure());
+        console::register_console(uart);
     };
 }

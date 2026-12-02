@@ -3,7 +3,7 @@
 //! Host-side tests for bounded FIFO work-queue ordering, wraparound, rejection
 //! accounting, and zero-capacity behavior.
 
-#[path = "..\\kernel\\src\\cpu\\work_queue.rs"]
+#[path = "../kernel/src/cpu/work_queue.rs"]
 mod work_queue;
 use work_queue::{Work, WorkQueue};
 

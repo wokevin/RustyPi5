@@ -1,6 +1,8 @@
 **/target/*
 **/.gdb_history
 **/kernel8.img
+__pycache__/
+*.py[cod]
 
 node_modules
 .vendor

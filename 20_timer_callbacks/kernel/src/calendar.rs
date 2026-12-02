@@ -5,11 +5,17 @@
 /// A Gregorian date and time in UTC, with no leap-second representation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DateTime {
+    /// Gregorian year, from 1 through 9999.
     pub year: u16,
+    /// Month, from 1 through 12.
     pub month: u8,
+    /// Day of the month, starting at 1.
     pub day: u8,
+    /// Hour in UTC, from 0 through 23.
     pub hour: u8,
+    /// Minute, from 0 through 59.
     pub minute: u8,
+    /// Second, from 0 through 59.
     pub second: u8,
 }
 
