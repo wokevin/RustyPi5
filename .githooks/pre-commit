@@ -3,14 +3,21 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
-import re
 import subprocess
 import sys
-from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+
+_copyright_spec = importlib.util.spec_from_file_location(
+    "hook_copyright", Path(__file__).resolve().parent.parent / "utils" / "devtool" / "copyright.py"
+)
+if _copyright_spec is None or _copyright_spec.loader is None:
+    raise ImportError("Could not load utils/devtool/copyright.py")
+_copyright_module = importlib.util.module_from_spec(_copyright_spec)
+_copyright_spec.loader.exec_module(_copyright_module)
 
 COPYRIGHT_EXTENSIONS = {".S", ".rs"}
 
@@ -53,11 +60,6 @@ def staged_modes(root: Path) -> Dict[str, bytes]:
         if stage == b"0":
             modes[os.fsdecode(path)] = mode
     return modes
-
-
-def has_current_copyright(content: bytes, year: int) -> bool:
-    text = content.decode("utf-8", errors="replace")
-    return any(str(year) in re.findall(r"\d{4}", line) for line in text.splitlines() if "Copyright" in line)
 
 
 def has_copyright_header(path: str) -> bool:
@@ -107,14 +109,15 @@ def run_hook(
 ) -> int:
     staged = staged_paths(root) if paths is None else paths
     file_modes = staged_modes(root) if paths is None else (modes or {})
-    year = date.today().year
     try:
         for path in staged:
             if file_modes.get(path) == b"120000":
                 continue
-            if has_copyright_header(path) and not has_current_copyright(blob_reader(root, path), year):
-                print(f"Copyright header for {path} must include {year}", file=sys.stderr)
-                return 1
+            if has_copyright_header(path):
+                text = blob_reader(root, path).decode("utf-8", errors="replace")
+                if not _copyright_module.has_license_notice(text):
+                    print(f"Missing dated copyright notice or project SPDX identifier: {path}", file=sys.stderr)
+                    return 1
         for path in staged:
             if file_modes.get(path) == b"120000":
                 continue

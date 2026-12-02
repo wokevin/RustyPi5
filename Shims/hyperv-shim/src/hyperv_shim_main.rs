@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //! Minimal UEFI loader that stages the kernel ELF and hands off ACPI/framebuffer information.
 
 #![no_std]

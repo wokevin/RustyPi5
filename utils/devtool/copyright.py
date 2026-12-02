@@ -4,9 +4,8 @@
 from __future__ import annotations
 
 import re
-from datetime import date
 from pathlib import Path
-from typing import Iterable, List, Optional, Union
+from typing import Iterable, List, Union
 
 _YEAR = re.compile(r"\d{4}")
 
@@ -21,15 +20,20 @@ def copyright_years(file: Union[str, Path]) -> List[int]:
     return copyright_years_from_text(Path(file).read_text(encoding="utf-8", errors="replace"))
 
 
-def copyright_check_files(
-    source_files: Iterable[Union[str, Path]], *, current_year: Optional[int] = None
-) -> bool:
-    """Check files in sorted order and report the first missing current-year header."""
-    year = date.today().year if current_year is None else current_year
+def has_license_notice(text: str) -> bool:
+    """Accept a dated copyright notice or the project's dual-license SPDX identifier."""
+    return bool(copyright_years_from_text(text)) or any(
+        re.fullmatch(r"\s*(?://|#+|/\*|\*)\s*SPDX-License-Identifier:\s*MIT OR Apache-2\.0\s*(?:\*/)?\s*", line)
+        for line in text.splitlines()
+    )
+
+
+def copyright_check_files(source_files: Iterable[Union[str, Path]]) -> bool:
+    """Report the first source file without a copyright or license notice."""
     for source_file in sorted(source_files, key=str):
         print(f"Checking for copyright: {source_file}")
-        years = copyright_years(source_file)
-        if year not in years:
-            print(f"\tOnly found years: {years}")
+        text = Path(source_file).read_text(encoding="utf-8", errors="replace")
+        if not has_license_notice(text):
+            print("\tMissing dated copyright notice or project SPDX identifier")
             return False
     return True

@@ -36,10 +36,22 @@ class CopyrightTests(unittest.TestCase):
         text = "Copyright (c) 2018-2024 Someone\nNot copyright 2025\n"
         self.assertEqual(copyright.copyright_years_from_text(text), [2018, 2024])
 
-    def test_check_accepts_current_year_and_rejects_missing_year(self):
-        self.assertTrue(copyright.copyright_check_files([], current_year=2026))
-        with patch.object(copyright, "copyright_years", return_value=[]), patch("builtins.print"):
-            self.assertFalse(copyright.copyright_check_files(["missing-header.rs"], current_year=2026))
+    def test_check_accepts_existing_notice_or_project_spdx(self):
+        for text in ("// Copyright (c) 2018-2023 Author\n", "// SPDX-License-Identifier: MIT OR Apache-2.0\n"):
+            with self.subTest(text=text):
+                self.assertTrue(copyright.has_license_notice(text))
+
+    def test_check_rejects_missing_or_incomplete_notices(self):
+        for text in ("fn main() {}\n", "// Copyright Author\n", "// SPDX-License-Identifier:\n",
+                     "// SPDX-License-Identifier: MIT\n"):
+            with self.subTest(text=text):
+                self.assertFalse(copyright.has_license_notice(text))
+        with tempfile.TemporaryDirectory() as directory, patch("builtins.print"):
+            path = Path(directory) / "missing-header.rs"
+            path.write_text("fn main() {}\n", encoding="utf-8")
+            self.assertFalse(copyright.copyright_check_files([path]))
+            path.write_text("// SPDX-License-Identifier: MIT OR Apache-2.0\n", encoding="utf-8")
+            self.assertTrue(copyright.copyright_check_files([path]))
 
     def test_update_copyright_preserves_unrelated_content(self):
         original = b"# Copyright (c) 2018-2025 Person\n# Copyright (c) 2025 Other\n"
@@ -198,8 +210,7 @@ class DocumentationDiffTests(unittest.TestCase):
 class PreCommitTests(unittest.TestCase):
     def test_hook_checks_staged_content_without_writing_or_staging(self):
         path = "space in name.rs"
-        year = hook.date.today().year
-        staged_content = (f"// Copyright (c) 2020-{year} Author\nfn main() {{}}\n").encode("utf-8")
+        staged_content = b"// Copyright (c) 2020-2023 Author\nfn main() {}\n"
         calls = []
 
         def read_blob(root, staged_path):
@@ -217,10 +228,15 @@ class PreCommitTests(unittest.TestCase):
         )
         self.assertEqual(calls, [path, path])
 
+    def test_hook_accepts_project_spdx(self):
+        content = b"// SPDX-License-Identifier: MIT OR Apache-2.0\nfn main() {}\n"
+        result = hook.run_hook(ROOT, paths=["example.rs"], blob_reader=lambda *_: content,
+                               formatter=lambda _root, _path, value, _kind: value)
+        self.assertEqual(result, 0)
+
     def test_hook_rejects_unformatted_staged_blob_without_mutating_it(self):
         path = "example.rs"
-        year = hook.date.today().year
-        staged_content = (f"// Copyright (c) 2020-{year} Author\nfn main() {{}}\n").encode("utf-8")
+        staged_content = b"// SPDX-License-Identifier: MIT OR Apache-2.0\nfn main() {}\n"
         with patch("builtins.print"):
             result = hook.run_hook(
                 ROOT,
@@ -229,7 +245,12 @@ class PreCommitTests(unittest.TestCase):
                 formatter=lambda _root, _path, content, _kind: content + b"// formatted output\n",
             )
         self.assertEqual(result, 1)
-        self.assertEqual(staged_content, (f"// Copyright (c) 2020-{year} Author\nfn main() {{}}\n").encode("utf-8"))
+        self.assertEqual(staged_content, b"// SPDX-License-Identifier: MIT OR Apache-2.0\nfn main() {}\n")
+
+    def test_hook_rejects_missing_notice(self):
+        with patch("builtins.print"):
+            result = hook.run_hook(ROOT, paths=["example.rs"], blob_reader=lambda *_: b"fn main() {}\n")
+        self.assertEqual(result, 1)
 
     def test_copyright_filter_excludes_build_script(self):
         self.assertFalse(hook.has_copyright_header("kernel/build.rs"))

@@ -1,4 +1,4 @@
-name: Various Sanity Checks
+name: Code Quality Checks
 
 on:
     push:
@@ -10,7 +10,7 @@ on:
 
 jobs:
     build:
-        name: Various Sanity Checks
+        name: Code Quality Checks
         runs-on: ubuntu-22.04
 
         steps:

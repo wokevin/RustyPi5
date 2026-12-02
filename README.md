@@ -171,6 +171,10 @@ Licensed under either of
 
 at your option.
 
+The copyright check accepts an existing dated copyright notice or an
+`SPDX-License-Identifier: MIT OR Apache-2.0` notice in checked source files.
+Existing copyright years do not need to be updated annually.
+
 ### Contribution
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the
