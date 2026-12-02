@@ -56,6 +56,21 @@ and nested IRQ save/restore behavior on CPU 0. Current work is a diagnostic prob
 not USB processing or a task executor. This establishes the wake/defer mechanism
 that later device work and useful async scheduling can build on.
 
+The QEMU ring-3 demo tracks its one shell as PID 1. `ps` shows that process and
+its assigned CPU; `kill 1` and `exit` transition it to stopped and return the core
+to a ring-0 halt loop, including when termination is requested from the shell's
+syscall path. Other PIDs are rejected. This is not a general process table,
+scheduler, asynchronous kill facility, or process-reclamation mechanism; in
+particular, the sole shell cannot issue a command while blocked waiting for input.
+
+To test the process listing, rejected PIDs, and both termination commands on a
+fresh disposable image:
+
+```powershell
+.\run-qemu.ps1 -Smp 2 -TestName process-management -PrepareOnly
+python .\tests\integration\process_management_qemu.py
+```
+
 A single-CPU boot is deliberately refused with a diagnostic instead of silently
 running users on the kernel CPU:
 
@@ -114,8 +129,8 @@ and console syscalls are still synchronous on the calling CPU.
 
 ## Hardware boundaries
 
-This milestone is validated on **QEMU x86**, not physical Pi 5. The Pi BSP still
-uses a fixed candidate CPU list and an unverified firmware release convention.
+This milestone is validated on **QEMU x86**, not physical Pi 5. The Pi BSP uses
+fixed candidate CPU affinities rather than discovering the live firmware topology.
 AArch64 boot now preserves the firmware's initial x0 argument, which may be a
 physical device-tree address under the applicable boot protocol. The value is not
 yet validated, mapped, reserved, or parsed at boot. The kernel now includes a
@@ -132,6 +147,46 @@ interpreting its bus mappings and device properties, verifying CPU release, and
 wiring its interrupt controller and RP1/USB platform support. Pi 5 hardware
 support is not established. Hyper-V uses shared x86 code but has not been
 runtime-tested here.
+
+For Pi 5 diagnostics, the BSP now selects the BCM2712 debug UART on the
+three-pin UART connector rather than RP1 UART0, and no longer writes RP1 using
+the incompatible Pi 3/4 GPIO driver. It assumes firmware has configured the
+pins and the 9.216 MHz UART clock described by the
+[BCM2712 device tree](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/arch/arm64/boot/dts/broadcom/bcm2712.dtsi);
+the configured serial format is 115200 baud, 8N1. This path has not been tested
+on a physical Pi. It does not initialize RP1, PCIe, NVMe or USB. An opt-in
+firmware-initialized PCIe endpoint diagnostic exists; its assumptions and risks
+are documented in `FILESYSTEM.md`. The boot stack is now placed after the
+kernel's other reserved memory rather than in physical
+0 through 0x7ffff, which the linked BCM2712 device tree reserves for firmware.
+The Pi 5 image now starts with an AArch64 Image header declaring the entire
+kernel footprint through the boot stack, including BSS, heap and stacks omitted
+from the raw image. A bootloader following that protocol must leave this span
+free, but the Pi firmware's handling of this image and its actual memory map
+have not been verified. The kernel still requires loading at physical 0x80000;
+it does not support relocation. Before clearing BSS, Pi 5 startup requires a
+firmware-supplied, 8-byte-aligned DTB in the first GiB of RAM above the kernel,
+checks its magic and bounded size, and rejects reservation-map entries that
+intersect the kernel footprint. On failure it attempts a diagnostic on the
+debug UART and parks. This assumes firmware supplied an accessible DTB address;
+an inaccessible address can fault before a diagnostic. It does not validate
+RAM ownership, the full DTB structure, `/reserved-memory` nodes, or other
+firmware allocations, and cannot undo an overlap that occurred during image
+loading. A valid DTB outside this conservative address range is rejected.
+Before a hardware installer trial, establish that the actual firmware supplies
+accessible memory for the entire loaded and reserved image, the DTB, and the
+kernel's DMA buffers without overlapping firmware-owned regions. The installer
+uses the same early boot path; successful cross-compilation or a header check does
+not establish that handoff. The primary entry also parks unless it starts at EL2.
+The linked Pi 5 image's stack was at physical 0x1210000 through 0x128ffff in
+an earlier build; its address can change. An ARM QEMU Pi 3 test checks the
+active stack mapping and unmapped guard, not Pi 5 firmware ownership.
+The Pi 5 CPU table and SMC PSCI conduit now follow the reference BCM2712 tree;
+ARM secondary release passes a physical entry address and each secondary derives
+its own bounded stack slot from MPIDR. These choices have not been verified on Pi
+5 hardware or against its live firmware tree. **Do not boot this kernel on Pi 5
+yet:** boot memory ownership and firmware handoff, including the exception level
+at secondary entry, remain unverified.
 
 From `20_timer_callbacks`, run the parser's host tests and, separately, its
 QEMU-generated tree test (the generated file is disposable):

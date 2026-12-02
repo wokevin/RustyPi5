@@ -4,24 +4,17 @@
 
 //! BSP Processor code.
 
-#[cfg(all(
-    target_arch = "aarch64",
-    any(feature = "bsp_rpi5", all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), feature = "qemu"))
-))]
+#[cfg(all(target_arch = "aarch64", feature = "bsp_rpi5"))]
 use crate::cpu::smp::{PsciConduit, PsciRelease};
 
-#[cfg(all(
-    target_arch = "aarch64",
-    any(feature = "bsp_rpi3", feature = "bsp_rpi4"),
-    not(feature = "qemu")
-))]
+#[cfg(all(target_arch = "aarch64", any(feature = "bsp_rpi3", feature = "bsp_rpi4")))]
 use crate::cpu::smp::SpinTableRelease;
 
 use crate::cpu::smp::{Cpu, CpuId, SmpReleaseMethod};
 
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), not(feature = "qemu")))]
+#[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 use crate::memory::{mmu::MMIODescriptor, Address, Physical};
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), not(feature = "qemu")))]
+#[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 use core::{mem::MaybeUninit, sync::atomic::{AtomicBool, Ordering}};
 
 //--------------------------------------------------------------------------------------------------
@@ -41,20 +34,23 @@ pub static BOOT_CORE_ID: u64 = 0;
 /// to leave headroom without wasting excessive memory.
 pub const MAX_SUPPORTED_CORES: usize = 8;
 
-/// The board's static core topology table.
-///
-/// Raspberry Pi boards (3, 4, 5) are single-cluster, so only `Aff0` varies; entries beyond the
-/// board's actual core count are harmless — `bring_up_all_cores()` will simply fail to bring them
-/// online and skip them, since they don't physically exist.
-pub static CORES: [Cpu; MAX_SUPPORTED_CORES] = [
-    Cpu::new(CpuId::new(0), true), // Boot core.
+/// Board-specific candidate affinities; these are not discovered from firmware.
+/// BCM2712 identifies its four CPUs in Aff1; Pi 3/4 use Aff0.
+#[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
+pub static CORES: [Cpu; 4] = [
+    Cpu::new(CpuId::new(0), true),
     Cpu::new(CpuId::new(1), false),
     Cpu::new(CpuId::new(2), false),
     Cpu::new(CpuId::new(3), false),
-    Cpu::new(CpuId::new(4), false),
-    Cpu::new(CpuId::new(5), false),
-    Cpu::new(CpuId::new(6), false),
-    Cpu::new(CpuId::new(7), false),
+];
+
+/// BCM2712 candidate CPU affinities from the board device tree.
+#[cfg(feature = "bsp_rpi5")]
+pub static CORES: [Cpu; 4] = [
+    Cpu::new(CpuId::new(0), true),
+    Cpu::new(CpuId::new(0x100), false),
+    Cpu::new(CpuId::new(0x200), false),
+    Cpu::new(CpuId::new(0x300), false),
 ];
 
 /// Return the board's core table (boot core included).
@@ -66,23 +62,15 @@ pub fn cores() -> &'static [Cpu] {
 // Private Definitions
 //--------------------------------------------------------------------------------------------------
 
-/// Spin-table mailbox *physical* addresses, as defined by the classic Raspberry Pi armstub
-/// firmware. Used by the Pi 3 and Pi 4 on real hardware (legacy, non-PSCI firmware). Indexed by
-/// `Aff0`.
-///
-/// These must be mapped into the kernel's virtual address space before use — see
-/// `init_smp_mailboxes()`. Writing through the raw physical addresses directly, once the MMU is
-/// enabled, will fault.
-///
-/// Not used when building for QEMU (`qemu` feature): QEMU's `-kernel` direct-boot path always
-/// installs a minimal PSCI firmware stub for secondary CPUs instead of emulating the real
-/// firmware's spin-table polling loop, so writes to these mailbox addresses are never observed by
-/// anything and no secondary core would ever wake up.
+/// Spin-table mailbox physical addresses indexed by Aff0, used by the classic
+/// Pi 3/4 armstub and QEMU's Raspberry Pi direct-boot holding pen. They must be
+/// mapped before access after the MMU is enabled.
 ///
 /// # Resources
 ///
 /// - <https://github.com/raspberrypi/tools/blob/master/armstubs/armstub8.S>
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), not(feature = "qemu")))]
+/// - <https://github.com/qemu/qemu/blob/master/hw/arm/raspi.c>
+#[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 const SPIN_TABLE_MAILBOXES_PHYS: [Option<Address<Physical>>; 4] = [
     None,                                    // Core 0 (boot core) is never released via spin-table.
     Some(Address::<Physical>::new(0xE0)),    // Core 1
@@ -92,26 +80,18 @@ const SPIN_TABLE_MAILBOXES_PHYS: [Option<Address<Physical>>; 4] = [
 
 /// Virtual (mapped) mailbox pointers, populated by `init_smp_mailboxes()` prior to any core
 /// release attempt.
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), not(feature = "qemu")))]
+#[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 static mut SPIN_TABLE_MAILBOXES_VIRT: [Option<*mut u64>; 4] = [None, None, None, None];
 
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), not(feature = "qemu")))]
+#[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 static SPIN_TABLE_RELEASE: MaybeUninit<SpinTableRelease> = MaybeUninit::uninit();
 
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), not(feature = "qemu")))]
+#[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 static SPIN_TABLE_MAILBOXES_INIT_DONE: AtomicBool = AtomicBool::new(false);
 
-/// TODO_VERIFY: confirm the PSCI conduit (`hvc` vs `smc`) advertised by the Pi 5 device tree
-/// (`bcm2712-rpi-5-b.dts`, `psci { method = "..."; }`) before relying on this on real hardware.
+/// BCM2712's reference device tree advertises SMC; actual firmware is not yet inspected.
 #[cfg(feature = "bsp_rpi5")]
-static PSCI_RELEASE: PsciRelease = PsciRelease::new(PsciConduit::Hvc);
-
-/// QEMU's `-kernel` direct-boot path always installs a minimal PSCI firmware stub for secondary
-/// CPUs (regardless of machine model), reachable only via the `hvc` conduit (it is emulated as an
-/// EL2 trap, not a full EL3 monitor) — so QEMU builds must use PSCI/Hvc even though real Pi 3/4
-/// hardware uses the classic spin-table mechanism instead.
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), feature = "qemu"))]
-static PSCI_RELEASE: PsciRelease = PsciRelease::new(PsciConduit::Hvc);
+static PSCI_RELEASE: PsciRelease = PsciRelease::new(PsciConduit::Smc);
 
 //--------------------------------------------------------------------------------------------------
 // Public Code
@@ -122,12 +102,10 @@ static PSCI_RELEASE: PsciRelease = PsciRelease::new(PsciConduit::Hvc);
 /// Must be called exactly once, after `memory::mmu::kernel_init_mmio_va_allocator()` has run and
 /// before any call to `smp_release_method()` / `bring_up_all_cores()`.
 ///
-/// Not present on QEMU builds, since PSCI is used there instead.
-///
 /// # Safety
 ///
 /// - Must only be called once, on the boot core, during single-core init.
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), not(feature = "qemu")))]
+#[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 pub unsafe fn init_smp_mailboxes() -> Result<(), &'static str> {
     use crate::memory::mmu::kernel_map_mmio;
 
@@ -158,16 +136,10 @@ pub unsafe fn init_smp_mailboxes() -> Result<(), &'static str> {
 ///
 /// # Safety
 ///
-/// - On non-QEMU Pi 3/4 builds, `init_smp_mailboxes()` must have been called first.
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), not(feature = "qemu")))]
+/// - On Pi 3/4 builds, `init_smp_mailboxes()` must have been called first.
+#[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 pub unsafe fn smp_release_method() -> &'static dyn SmpReleaseMethod {
     &*SPIN_TABLE_RELEASE.as_ptr()
-}
-
-/// Return this board's secondary-core release mechanism (PSCI, used for QEMU Pi 3/4 builds).
-#[cfg(all(any(feature = "bsp_rpi3", feature = "bsp_rpi4"), feature = "qemu"))]
-pub fn smp_release_method() -> &'static dyn SmpReleaseMethod {
-    &PSCI_RELEASE
 }
 
 /// Return this board's secondary-core release mechanism.

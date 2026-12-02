@@ -72,10 +72,17 @@ codes; this is not tamper-proof, authenticated, complete, or a security audit.
 Future model, build, approval, and installation actions do not exist yet and
 must be integrated with a protected logging boundary when implemented.
 
-The independent `model-format` library can inspect bounded GGUF v3 metadata
-and tensor descriptors without allocation. Its host example can inspect a model
-file (or a prefix containing the metadata and tensor directory), but neither
-the shell nor Pi filesystem loads models through it yet. Descriptor inspection
+AI-specific code is grouped under `ai/`: the `model-format` and `model-compute`
+libraries, the filesystem-backed model source, and the request-only agent shell
+prototype. Kernel syscall dispatch and filesystem activity-log plumbing remain in
+their respective OS subsystems because they serve as shared boundaries.
+
+The `model-format` library can inspect bounded GGUF v3 metadata and tensor
+descriptors without allocation. Its host example can inspect a model
+file (or a prefix containing the metadata and tensor directory). An experimental
+Pi 5 opt-in probe can read the metadata of `/home/usera/model.gguf` from a
+read-only RustyPi5FS mount; see `FILESYSTEM.md` for its hardware and confirmation
+requirements. It does not load a model for execution. Descriptor inspection
 checks names, dimensions, and alignment, not tensor types, byte sizes, overlap,
 weights, model completeness, or compatibility. It cannot run inference, and a
 successful inspection is not model validation. To test it from
@@ -92,12 +99,30 @@ name and architecture fields, and 64-byte tensor names. It assumes little-endian
 GGUF v3. Model import, integrity verification, complete architecture and tensor
 validation, a tokenizer and inference runtime are still needed.
 
-The independent `model-compute` library provides scalar matrix-vector
-multiplication for GGML Q4_0 and Q8_0 blocks. It uses no allocator and has no
-operating-system dependency. It is not connected to the shell or model reader,
-and does not support Q4_K or other formats. It does not execute a model; model
-architecture, attention, tokenization and generation remain to be implemented.
-The host tests and bare-metal ARM compilation check run from `20_timer_callbacks`:
+The `model-compute` library provides scalar matrix-vector multiplication for
+GGML Q4_0 and Q8_0 blocks, allocation-free RMS normalization with per-element
+weights, max-subtracted softmax, and a single-query scaled dot-product attention
+operation. RMS normalization uses a scaled sum of squares to avoid overflow for
+large finite inputs; softmax uses a bounded-range polynomial exponential compatible
+with the bare-metal target. The attention operation uses caller scratch and does
+not implement masks or multiple heads. These primitives are not yet composed into
+a transformer layer or full inference path. The `matvec_tensor` path accepts a descriptor and
+data start from the GGUF reader and streams one matrix row at a time from a caller's
+random-access source, using a caller-supplied row buffer. It checks the selected
+matrix's shape and file extent, but does not validate tensor overlap, model
+integrity or architecture. An I/O error or invalid scale may leave earlier output
+rows written; callers must discard partial results. The source must keep its
+length and contents stable throughout the operation.
+
+These primitives have no allocator or operating-system dependency. An experimental
+filesystem adapter implements both the metadata reader and random-access tensor
+source interfaces; host tests exercise both against the same filesystem reader.
+The Pi probe only calls metadata inspection and does not perform model computation.
+Neither the shell nor a full model runtime uses these primitives. The compute code
+does not support Q4_K or other formats; model architecture, attention masks and
+multi-head orchestration, tokenization and generation remain to be implemented.
+The host tests and bare-metal ARM compilation check run from
+`20_timer_callbacks`:
 
 ```powershell
 cargo test --offline -p model-compute
@@ -165,9 +190,9 @@ agent request collector:
 
 ```powershell
 .\run-qemu.ps1 -TestName agent-check -PrepareOnly
-rustc --edition=2021 --test .\tests\agent_request_tests.rs -o .\target\agent-request-tests.exe
+rustc --edition=2021 --test .\ai\tests\agent_request_tests.rs -o .\target\agent-request-tests.exe
 .\target\agent-request-tests.exe
-python -B .\tests\integration\agent_qemu_tests.py --qemu 'C:\Program Files\qemu\qemu-system-x86_64.exe' --image .\target\qemu-test-agent-check\rustypi5-test.img
+python -B .\ai\tests\integration\agent_qemu_tests.py --qemu 'C:\Program Files\qemu\qemu-system-x86_64.exe' --image .\target\qemu-test-agent-check\rustypi5-test.img
 ```
 
 The guest test boots a temporary copy of that image. For the existing scripting tests:

@@ -53,9 +53,9 @@ The preview requires a nonexistent `.img` path in an existing directory and
 shows sector counts and partition offsets; it does not reserve the path or
 validate boot artifacts. Creation still uses exclusive creation and requires
 both x86 UEFI artifacts. This is not a Pi 5 installer or a physical-drive
-formatter, and its layout must not be assumed suitable for Pi firmware. Pi 5
-installation and explicit approval for any physical-drive writes remain future
-work.
+formatter, and its layout must not be assumed suitable for Pi firmware. A usable
+Pi 5 installation workflow remains future work; physical-drive writes require
+explicit approval for the specific target.
 
 The shared kernel GPT reader can inspect occupied entries without writing and
 is compiled for ARM as well as x86. It accepts the existing 512-byte-sector,
@@ -66,8 +66,9 @@ validates the entire table before returning a result. Callers must prevent disk
 changes across inspection and use; multiple queries are not an atomic snapshot.
 It does not check the backup GPT, protective MBR, unique GUIDs or partition
 contents. Other GPT layouts fail explicitly; a successful read is not proof
-that a drive is safe to format. There is still no Pi 5 NVMe backend, installer
-UI, physical-drive selection or write path.
+that a drive is safe to format. Pi 5 has an experimental, opt-in NVMe probe,
+write session and untested serial installer entry point described below, but no
+validated hardware installation workflow or selection among multiple NVMe drives.
 
 `-TestName storage` selects a separate disposable test disk under
 `target\qemu-test-storage`; it is created if missing and reused on later runs.
@@ -245,12 +246,272 @@ primary-master IDE PIO (LBA28) for this QEMU PC configuration, with disk-error
 and timeout reporting. It is not a general SATA, NVMe, virtio, Raspberry Pi, or
 Hyper-V storage driver.
 
-Pi 5 NVMe support is not yet operational. A standalone Identify Namespace
-parser validates geometry for a future 512-byte, metadata-free block reader;
-it does not communicate with a controller or access a disk. PCIe initialization,
-DMA mapping and coherency, NVMe queues and commands, filesystem integration,
-and hardware verification are still required. Do not format or write a physical
-SSD based on this groundwork. The parser's host tests can be run from
+Pi 5 NVMe support is not yet operational. An opt-in `pi5_pcie_probe` build
+feature adds a serial diagnostic for a **firmware-initialized** external PCIe
+host. It checks the link and existing bus assignment, then walks the
+firmware-assigned bus tree and reports discovered devices. For a directly
+attached NVMe-class endpoint with firmware-enabled memory decoding, bus
+mastering off, and an assigned BAR covered by the bridge and reference
+non-prefetchable host window, it also reads and reports the NVMe version,
+capabilities, configuration and status registers. It also reports the external
+host's 64-bit DMA translation window only when the live firmware DTB identifies
+the expected BCM2712 host and range. The parser accepts the prefetchable flag on
+that 64-bit memory range. The DTB is mapped read-only with normal RAM attributes.
+This does not verify that firmware programmed the reported DMA window. The
+diagnostic supports 32-bit or
+64-bit BARs below 4 GiB; other layouts are rejected. It does not initialize PCIe,
+size or assign BARs, or read NVMe registers for endpoints behind bridges because
+downstream BAR routing is not yet validated. It writes the host configuration
+selector. With `pi5_pcie_probe` alone it issues no NVMe commands and does not
+intentionally write the SSD.
+
+This diagnostic has not been run on Pi 5 hardware. It requires the caller to
+establish beforehand that the host is powered, initialized and exclusively
+owned, its window matches the reference layout, configuration errors are handled,
+and all endpoint DMA is quiesced before kernel entry. Finding bus mastering off
+does not prove earlier DMA is complete. Register access can fault or hang even
+with an active link. Enabling
+the feature alone does not establish these conditions; the existing warning not
+to boot this kernel on Pi 5 still applies. Build it by adding
+`--features bsp_rpi5,pi5_pcie_probe` to the Pi 5 Cargo build.
+
+An additional `pi5_nvme_identify` feature opts into polled Identify Controller
+and Identify Namespace commands for namespace 1. Before issuing commands it
+requires the controller to be disabled and ready-low, the firmware DMA window to
+match the BCM2712 inbound BAR/remap registers, and three contiguous 4 KiB kernel
+pages to translate through that window. It cleans/invalidates DMA buffers, uses
+bounded timer-based waits, then disables the controller and PCI bus mastering.
+The match currently requires the programmed inbound window to equal the selected
+DTB range, not merely cover the DMA buffers. Raspberry Pi's
+[2026-10-22 EEPROM release notes](https://github.com/raspberrypi/rpi-eeprom/blob/master/firmware-2712/release-notes.md)
+report replacing the all-memory PCIe inbound window with smaller windows. Whether
+that firmware leaves a window accepted by this driver is unverified; if not, the
+driver rejects NVMe access before issuing commands. Do not bypass this check
+without validating the actual programmed translation and each DMA buffer.
+Build it explicitly with `--features pi5_nvme_identify`; this also enables the
+PCIe diagnostic. This feature does not read namespace sectors.
+
+A separate `pi5_nvme_read_sector` feature implies Identify and creates a polled
+I/O queue pair for bounded, read-only sector requests. It reads namespace 1 LBA 0,
+checks its MBR signature, and runs the existing primary-GPT validator across the
+header and complete 128-entry table (up to 34 sector reads total). The reader
+uses six contiguous 4 KiB DMA pages and bounded timer-based waits, then stops the
+controller and clears bus mastering. Enable it explicitly with
+`--features pi5_nvme_read_sector` only when these media reads are intended.
+
+The opt-in `pi5_nvme_write_sector` feature adds single-sector namespace write
+and flush commands to the internal filesystem adapter. Writes are restricted to
+the filesystem data region passed by the caller; this is not a raw-disk
+installer, is not invoked by startup, and does not keep the controller running.
+The existing startup probe still stops the controller and clears bus mastering.
+When this feature is enabled, it reports a validated controller serial from the
+Identify response or warns if the serial cannot be used; it does not supply that
+identity to the separate installer. The write path has only been cross-compiled;
+it has not been exercised on an NVMe device or validated for power-loss durability.
+
+The additional `pi5_nvme_device_access` feature exposes an explicitly invoked,
+scoped namespace-1 session with raw writes; startup does not invoke it. The session
+requires a controller serial and a nonzero namespace NGUID or EUI-64, rechecks
+those values and capacity, and becomes unusable after an I/O failure. It refuses
+access if more than one NVMe controller is found in the bounded PCI scan. An installer-
+side bridge is available with the installer's `pi5-nvme` feature; the kernel does
+not depend on the installer. Controller shutdown is attempted after the callback;
+if it fails, subsequent NVMe access is disabled for that boot. The identifiers
+are not authenticated, and exclusive ownership and quiescent DMA remain caller
+requirements. This connection has not been exercised on hardware.
+
+The separate experimental `rustypi5-installer` crate contains a generic
+sector-device installation core. It formats a FAT32 boot partition containing a
+caller-supplied kernel, device tree and configuration, and a 128 MiB RustyPi5FS
+root seeded with the initial directories, `/etc/os-release`, `README.txt`, and
+`/home/usera/welcome.txt` used by the QEMU filesystem. Its in-memory installer
+test mounts the resulting root and reads the user welcome file and OS release
+through the normal filesystem APIs. A separate experimental Pi root session is
+described below. Neither formatting tests nor the root session's in-memory tests
+prove successful boot or persistence on Pi hardware. The files are `kernel8.img`,
+`rpi5.dtb`, and `config.txt`, which explicitly selects both filenames. The config
+sets `os_check=0` to bypass the Pi 5 firmware's default compatible-device-tree
+file check for bare-metal boot ([firmware documentation](https://www.raspberrypi.com/documentation/computers/config_txt.html#os_check)).
+This shifts responsibility for selecting the correct device tree for the actual
+board revision to the operator; the installer's broad model check does not verify
+that revision. The core checks the project's AArch64 Image header and boot capacity, but generic callers
+must validate the device tree themselves. It flushes and checks written sectors before
+publishing the GPT. Installation destroys existing partition metadata but does
+not securely erase old data; errors or power loss can leave the destination
+unusable. The core requires a device-reported controller serial and namespace,
+exposes the target and layout for review, and requires exact `OVERWRITE <serial>
+<namespace>` confirmation before rechecking identity and geometry and writing.
+The caller must hold exclusive access, display the destructive warning, and get
+confirmation from a trusted operator; serial numbers and this prompt are not
+administrator authentication or proof of identity. The crate now has an
+experimental standalone Pi entry point, built only with `pi5-nvme`. It embeds
+files specified at compile time by `RUSTYPI5_INSTALL_KERNEL` and
+`RUSTYPI5_INSTALL_DTB`. The former must be the intended, prepatched Pi kernel
+binary, not the installer; the latter must be an appropriate Pi 5 Model B device
+tree. The entry point checks the kernel Image header and parses the device tree,
+including its root compatible property, before accessing PCIe. These checks do
+not prove provenance, correct translation tables, firmware compatibility, or
+bootability. On serial it requires an ownership attestation, three externally
+generated unique version-4 UUIDs, the probe's `READ NVME` approval, and then
+shows the sole detected controller's PCI address, serial, namespace identifiers
+and layout before asking for exact target-specific overwrite confirmation. It
+refuses multiple detected controllers and does not provide authenticated
+administrator approval. Inputs are discarded
+between prompts; oversized, nonprintable or malformed received inputs cancel
+installation. PL011 receive errors and software-buffer overflow also cancel
+confirmation. This error handling has not been validated on Pi hardware and is
+not an authentication boundary.
+
+To build the Pi 5 kernel on Windows without Gnu Make, from `20_timer_callbacks`:
+
+```powershell
+python -B tools\build_pi5_kernel.py
+```
+
+This selects `bsp_rpi5`, compiles and patches the kernel translation tables, and
+produces `target\pi5-kernel-build\rustypi5-pi5-kernel.bin`. It does not create
+or modify a disk image. It needs the repository's Rust toolchain, an available
+`rust-objcopy` or `llvm-objcopy`, and the translation-tool Python dependencies
+(`python -m pip install -r tools\translation_tools\translation_requirements.txt`).
+The build uses offline Cargo dependencies. The generic Visual Studio workspace
+build does not select a BSP or bare-metal target and is not equivalent. This
+kernel build does not enable the experimental NVMe probe and is not proof that
+the Pi kernel boots or mounts NVMe storage.
+
+To build the experimental Pi 5 writable-root kernel instead, run:
+
+```powershell
+python -B tools\build_pi5_kernel.py --nvme-root
+```
+
+This produces `target\pi5-root-build\rustypi5-pi5-root.bin` separately from the
+default kernel. Use this binary as the installer kernel payload; the default
+kernel and the older read-only probe do not start a persistent filesystem session.
+The installer checks the payload header but cannot tell whether this feature was
+compiled in. Cross-compilation does not establish that the Pi can boot it.
+
+With `pi5_nvme_root`, startup retains exclusive ownership of the controller and
+namespace inside the scoped NVMe callback for the entire serial session. After
+the existing `READ NVME` prompt, it displays the controller serial, namespace,
+capacity and identifiers and requires exact `MOUNT <serial> 1` confirmation before
+mounting. Mount can replay a pending journal and therefore can write to the disk.
+This is local confirmation, not authentication or proof of ownership. The operator
+must independently verify the target and that firmware and other agents have
+stopped using the controller and its DMA. The driver rejects an enabled or
+non-quiescent controller, multiple detected NVMe controllers, and unsupported
+firmware PCIe configuration; it does not initialize PCIe or provide general NVMe
+boot handoff.
+
+The console provides `pwd`, `ls`, `cd`, `cat`, `mkdir`, `mkfile`, `writefile`,
+`append`, `rm`, and `rmdir`, plus `help` and `exit`. It uses the demo UID/GID
+1000/1000, with no login or privilege isolation. Commands and their filesystem
+limits are as described in the Shell section above. Input is printable ASCII up
+to 8191 bytes; malformed input is rejected. On a device or journal error the
+session stops, reports the error and attempts controller shutdown; a completed
+journal record may be replayed on the next mount. `exit` shuts down the controller
+and parks the kernel. This is a single-core serial filesystem console, not an
+executable loader or general-purpose userspace, and it runs in early kernel init.
+The host tests install into memory, run file operations across remounts, and
+inject read, write, and flush failures. Device atomicity and flush ordering are
+assumptions, not verified guarantees. No Pi boot, NVMe I/O, recovery, or reboot
+persistence has been demonstrated. Do not install on a physical SSD until the
+hardware path has been validated and the particular target explicitly approved.
+
+Installer readiness still requires resolving boot memory ownership and the
+firmware PCIe/NVMe handoff described above. Once those are addressed, validate a
+non-destructive boot and probe before installing to a specifically identified,
+disposable SSD. A successful installation must then be followed by booting the
+installed system, creating and writing a file, rebooting, and reading it back;
+host remount tests alone do not demonstrate hardware persistence. A controller
+left enabled, bus mastering, or without the expected host configuration is
+currently rejected rather than taken over.
+
+From `20_timer_callbacks`, use the direct installer builder. It is more reliable
+on this Windows checkout than the Gnu Make wrapper:
+
+```powershell
+python -B tools\build_pi5_installer.py --kernel target\pi5-root-build\rustypi5-pi5-root.bin --dtb C:\path\bcm2712-rpi-5-b.dtb --output target\rustypi5-root-installer.bin --boot-directory target\pi5-installer-boot
+```
+
+`--boot-directory` creates a new directory containing `kernel8.img` (the installer
+boot binary), `rpi5.dtb` and `config.txt` for an installer boot medium. It refuses
+an existing directory and writes only under `target`, not to an SD card or SSD.
+The parent directory must exist; a file-write error can leave an incomplete new
+boot directory, which the tool reports. The selected DTB must match the specific
+board revision, and neither this directory nor its creation establishes safe boot
+or firmware-initialized PCIe. The installer and installed system use the BCM2712
+three-pin debug UART at 115200 baud, 8N1. Booting an installed NVMe also requires
+an EEPROM boot order that includes NVMe; see the [official NVMe boot documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#nvme-ssd-boot).
+
+The command requires both existing files. It validates their basic AArch64/DTB
+headers and prints SHA-256 digests. Optional exact pins can be supplied as
+`--kernel-sha256` and `--dtb-sha256`. Header validation and pinned digests do
+not authenticate or verify provenance. Host checks are in
+`tools/test_build_pi5_installer.py`. The output is a raw boot binary, not a disk
+image. `--output` must name a `.bin` file under the project's existing `target`
+directory; without it the builder retains its historical output name,
+`target/rustypi5-nvme-installer.img`. The builder does not modify either input
+payload or any physical drive.
+On 2026-11-29, the installer was cross-built with the repository's Pi 5 kernel
+compiled using `bsp_rpi5,pi5_nvme_filesystem_probe` and the official
+`bcm2712-rpi-5-b.dtb` from
+[raspberrypi/firmware@46c2fa4](https://github.com/raspberrypi/firmware/commit/46c2fa49622d28b4d48f2c536f9693831b824f8f).
+The kernel parser accepted that DTB and resolved bus `0x1000000000` to physical
+address `0` over `0x1000000000` bytes. Payload SHA-256: kernel
+`b78f97cc229ed6b53470026bc049f2f80a7c9541b60644efe4fb4f1438f5b958`, DTB
+`6c868770e2674957f1e0757c3d442c32388139c576e3eab7dd39ddc8767f1ef5`. The
+resulting raw installer binary is
+`target/rustypi5-nvme-installer.img` (SHA-256
+`ddb1f7ee8ce421998d204493fdafdfc2bc94e98043c8bcf33adfa638923f9631`); it is
+a boot payload, not a disk image. No disk image or physical drive was created or
+modified. This proves cross-compilation and payload compatibility checks only:
+the installer has not booted on a Pi, the live firmware DTB and PCIe/DMA behavior
+remain unverified on hardware, and NVMe write/flush durability and resulting
+system boot are unverified. That older kernel was only a read-only probe, not the
+new experimental root kernel described above. Do not use this experimental
+installer on a physical SSD until the hardware blockers are addressed. To run
+the in-memory tests without disk images, from
+`20_timer_callbacks`:
+
+```powershell
+cargo test --offline -p rustypi5-installer
+```
+
+The further opt-in `pi5_nvme_filesystem_probe` implies the GPT probe and runs the
+existing `Filesystem::mount` validator over the same read-only sector interface.
+It checks the RustyPi5FS metadata and journal state without recovery, lists root
+entries visible to the demo identity (UID/GID 1000), and reads at most 256 bytes
+from `/etc/os-release` using that identity's normal permission checks. It does not
+expose a persistent mount or permit writes. Mount validation, listing, and file
+access can read additional sectors bounded by the validated GPT and filesystem
+limits. Enable it with `--features pi5_nvme_filesystem_probe` only when those
+reads are intended.
+
+The additional `pi5_nvme_model_probe` feature performs all of the above and,
+using UID/GID 1000, reads GGUF v3 metadata and the bounded tensor directory from
+the fixed path `/home/usera/model.gguf`. It reports model name, architecture,
+declared counts, and the tensor-data start offset; a directory read error or a
+data offset beyond the file length fails the probe. Metadata and directory parsing
+share the reader's 64 MiB budget. This establishes only that these structures are
+parseable: tensor types, byte sizes, offsets into actual tensor data, overlap,
+weights and model compatibility are not validated. It does not run inference or
+expose an ongoing mount. The source also supports random-access tensor reads for
+future callers; this probe does not exercise that interface on the Pi. Enable this
+feature only when the additional model-file reads are intended.
+
+These features have not been run on Pi 5 hardware; they remain experimental and
+must not be enabled where firmware or another agent owns the controller.
+If a firmware-enumerated NVMe controller passes the DMA prerequisites, startup
+asks for the exact serial-console input `READ NVME` followed by Enter; without it,
+NVMe commands are skipped after a 15-second timeout. Systems without a usable
+NVMe controller do not wait for confirmation. This is only a local confirmation,
+not authenticated administrator approval or a deployment boundary. The separate
+`pi5_pcie_probe` diagnostic still runs without that confirmation and does not
+issue NVMe commands on its own. The write and device-access features include
+namespace-write commands; the `pi5_nvme_root` feature invokes them only after
+the target-specific root confirmation described above. Do not format or write a
+physical SSD based on this groundwork. The parser's host tests can be run from
+
 `20_timer_callbacks`:
 
 ```powershell

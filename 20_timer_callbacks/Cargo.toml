@@ -2,6 +2,9 @@
 
 members = [
         "libraries/*",
+        "ai/model-format",
+        "ai/model-compute",
+        "installer",
         "kernel",
         "kernel_symbols"
 ]

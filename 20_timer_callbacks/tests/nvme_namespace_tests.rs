@@ -3,7 +3,7 @@
 #[path = "../kernel/src/storage/nvme_namespace.rs"]
 mod nvme_namespace;
 
-use nvme_namespace::{parse_namespace, Namespace, NamespaceError};
+use nvme_namespace::{namespace_identifiers, parse_namespace, Namespace, NamespaceError};
 
 fn namespace() -> [u8; 4096] {
     let mut data = [0; 4096];
@@ -17,6 +17,21 @@ fn namespace() -> [u8; 4096] {
 #[test]
 fn accepts_512_byte_namespace_and_uses_full_addressable_size() {
     assert_eq!(parse_namespace(&namespace()), Ok(Namespace { sectors: 1000 }));
+}
+
+#[test]
+fn identifies_namespace_only_with_nonzero_nguid_or_eui64() {
+    let mut data = namespace();
+    assert!(namespace_identifiers(&data).is_err());
+    assert!(namespace_identifiers(&data[..4095]).is_err());
+    data[104] = 1;
+    assert_eq!(namespace_identifiers(&data).unwrap().0[0], 1);
+    data[104] = 0;
+    data[127] = 2;
+    assert_eq!(namespace_identifiers(&data).unwrap().1[7], 2);
+    data[104] = 3;
+    let (nguid, eui64) = namespace_identifiers(&data).unwrap();
+    assert_eq!((nguid[0], eui64[7]), (3, 2));
 }
 
 #[test]

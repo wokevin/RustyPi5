@@ -38,8 +38,18 @@ pub mod interface {
             ' '
         }
 
+        /// Read a character if one is ready, without waiting.
+        fn try_read_char(&self) -> Option<char> {
+            None
+        }
+
         /// Clear RX buffers, if any.
         fn clear_rx(&self);
+
+        /// Report receive errors since the last RX clear, if supported.
+        fn check_rx(&self) -> Result<(), &'static str> {
+            Err("Console receive error status is unavailable")
+        }
     }
 
     /// Console statistics.

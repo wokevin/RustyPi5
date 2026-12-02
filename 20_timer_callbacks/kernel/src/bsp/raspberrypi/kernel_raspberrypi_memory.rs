@@ -6,17 +6,11 @@
 //!
 //! The physical memory layout.
 //!
-//! The Raspberry's firmware copies the kernel binary to 0x8_0000. The preceding region will be used
-//! as the boot core's stack.
+//! The Raspberry's firmware copies the kernel binary to 0x8_0000. Kernel stacks are reserved
+//! after the image rather than using the firmware-reserved memory below that address.
 //!
 //! +---------------------------------------+
-//! |                                       | boot_core_stack_start @ 0x0
-//! |                                       |                                ^
-//! | Boot-core Stack                       |                                | stack
-//! |                                       |                                | growth
-//! |                                       |                                | direction
-//! +---------------------------------------+
-//! |                                       | code_start @ 0x8_0000 == boot_core_stack_end_exclusive
+//! |                                       | code_start @ 0x8_0000
 //! | .text                                 |
 //! | .rodata                               |
 //! | .got                                  |
@@ -33,11 +27,10 @@
 //! |                                       |
 //! +---------------------------------------+
 //! |                                       | heap_end_exclusive
-//! |                                       |
-//!
-//!
-//!
-//!
+//! | Secondary core stacks                 |
+//! | Reserved guard page                   |
+//! | Boot core stack                       |
+//! +---------------------------------------+
 //!
 //! The virtual memory layout is as follows:
 //!
@@ -58,22 +51,12 @@
 //! | .heap                                 |
 //! |                                       |
 //! +---------------------------------------+
-//! |                                       |  mmio_remap_start == heap_end_exclusive
-//! | VA region for MMIO remapping          |
-//! |                                       |
-//! +---------------------------------------+
-//! |                                       |  mmio_remap_end_exclusive
+//! | Secondary core stacks                 |
 //! | Unmapped guard page                   |
-//! |                                       |
+//! | Boot core stack                       |
 //! +---------------------------------------+
-//! |                                       | boot_core_stack_start
-//! |                                       |                                ^
-//! | Boot-core Stack                       |                                | stack
-//! |                                       |                                | growth
-//! |                                       |                                | direction
+//! | VA region for MMIO remapping          |
 //! +---------------------------------------+
-//! |                                       | boot_core_stack_end_exclusive
-//! |                                       |
 #[path = "memory/raspberrypi_bsp_mmu.rs"]
 pub mod mmu;
 
@@ -158,36 +141,15 @@ pub(super) mod map {
         pub const END:              Address<Physical> = Address::new(0xFF85_0000);
     }
 
-    /// Physical devices.
-    /// BCM2712 (Pi 5). RP1-hosted peripherals (GPIO/UART) are exposed at a fixed
-    /// physical address because firmware pre-trains the PCIe link and locks the
-    /// RP1 BAR before handing off to the kernel — no in-kernel PCIe driver needed.
-    ///
-    /// TODO_VERIFY all addresses against `bcm2712-rpi-5-b.dtsi` in the Linux
-    /// kernel source tree before running on real hardware.
+    /// BCM2712 (Pi 5) on-SoC debug UART and GIC-400.
+    /// Addresses follow the Raspberry Pi Linux bcm2712 device tree's SoC ranges.
     #[cfg(feature = "bsp_rpi5")]
     pub mod mmio {
         use super::*;
 
-        // RP1 southbridge base as fixed-mapped by firmware.
-        // TODO_VERIFY: commonly cited as 0x1f_0000_0000 for the RP1 BAR window.
-        // Reserved for future use once RP1-relative offsets are computed from this base
-        // rather than hardcoded as absolute addresses below.
-        #[allow(dead_code)]
-        pub const RP1_BASE:            Address<Physical> = Address::new(0x1F_0000_0000);
+        pub const PL011_UART_START:    Address<Physical> = Address::new(0x10_7D00_1000);
+        pub const PL011_UART_SIZE:     usize             =              0x200;
 
-        // RP1 UART0 offset within the RP1 BAR (RP1 datasheet: UART block offset).
-        // TODO_VERIFY exact offset (RP1 peripherals datasheet, "UART" section).
-        pub const PL011_UART_START:    Address<Physical> = Address::new(0x1F_0003_0000);
-        pub const PL011_UART_SIZE:     usize             =              0x48;
-
-        // RP1 GPIO offset within the RP1 BAR.
-        // TODO_VERIFY exact offset (RP1 peripherals datasheet, "IO_BANK0" section).
-        pub const GPIO_START:          Address<Physical> = Address::new(0x1F_000D_0000);
-        pub const GPIO_SIZE:           usize             =              0xA0;
-
-        // BCM2712 GIC-400, on-SoC (not RP1).
-        // TODO_VERIFY against bcm2712.dtsi `gicv2` node.
         pub const GICD_START:          Address<Physical> = Address::new(0x10_7FFF_9000);
         pub const GICD_SIZE:           usize             =              0x1000;
 
@@ -337,13 +299,18 @@ pub fn phys_addr_space_end_exclusive_addr() -> PageAddress<Physical> {
 /// - Panics if `id` is out of range for the reserved secondary-core stacks region.
 #[inline(always)]
 pub fn secondary_core_stack_top_exclusive(id: crate::cpu::smp::CpuId) -> Address<Virtual> {
-    // Raspberry Pi boards are single-cluster, so the raw affinity value is already a flat index
-    // (Aff1..3 == 0). Boards with multiple clusters would need a different mapping here.
     let raw = id.raw();
+    #[cfg(feature = "bsp_rpi5")]
+    let core = {
+        assert!(raw & !0xff00 == 0, "Unsupported Pi 5 affinity");
+        raw >> 8
+    };
+    #[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
+    let core = raw;
 
-    assert!(raw >= 1, "Core 0 uses the dedicated boot core stack");
+    assert!((1..=3).contains(&core), "Invalid secondary core affinity");
 
-    let index = (raw - 1) as usize;
+    let index = (core - 1) as usize;
     let offset = (index + 1) * SECONDARY_CORE_STACK_SIZE;
 
     assert!(

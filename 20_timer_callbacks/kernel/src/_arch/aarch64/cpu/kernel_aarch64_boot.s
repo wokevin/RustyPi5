@@ -39,6 +39,20 @@
 // fn _start()
 //------------------------------------------------------------------------------
 _start:
+.if {CONST_PI5_IMAGE_HEADER}
+	// AArch64 Image header: include NOLOAD storage in the bootloader's reservation.
+	b	.L_kernel_entry
+	.long	0
+	.quad	0x80000
+	.quad	__kernel_image_size
+	.quad	6
+	.quad	0
+	.quad	0
+	.quad	0
+	.long	0x644d5241
+	.long	0
+.L_kernel_entry:
+.endif
 	// Preserve the firmware argument before using x0 for early boot work.
 	mov	x19, x0
 
@@ -47,14 +61,91 @@ _start:
 	cmp	x0, {CONST_CURRENTEL_EL2}
 	b.ne	.L_parking_loop
 
-	// Only proceed on the boot core. Secondary cores take a different path.
+	// Select the boot core using the full affinity identity.
 	mrs	x1, MPIDR_EL1
-	and	x1, x1, {CONST_CORE_ID_MASK}
-	ldr	x2, BOOT_CORE_ID      // provided by bsp/__board_name__/cpu.rs
-	cmp	x1, x2
+	ubfx	x2, x1, #0, #24
+	ubfx	x3, x1, #32, #8
+	orr	x2, x2, x3, lsl #32
+	ldr	x3, BOOT_CORE_ID
+	cmp	x2, x3
 	b.ne	_start_secondary
 
 	// If execution reaches here, it is the boot core.
+.if {CONST_PI5_IMAGE_HEADER}
+	// The firmware must supply an accessible DTB in the first GiB of RAM.
+	// Reject overlaps before writing BSS, while still running without a stack.
+	ADR_REL x10, _start
+	ADR_REL x11, __boot_core_stack_end_exclusive
+	mov	x9, #0x80000
+	cmp	x19, x9
+	b.lo	.L_pi5_bad_firmware
+	tst	x19, #7
+	b.ne	.L_pi5_bad_firmware
+	mov	x9, #0x40000000
+	sub	x9, x9, #40
+	cmp	x19, x9
+	b.hi	.L_pi5_bad_firmware
+	cmp	x19, x11
+	b.lo	.L_pi5_bad_firmware
+
+	ldr	w0, [x19]
+	rev	w0, w0
+	movz	w1, #0xfeed
+	movk	w1, #0xd00d, lsl #16
+	cmp	w0, w1
+	b.ne	.L_pi5_bad_firmware
+	ldr	w0, [x19, #4]
+	rev	w0, w0
+	cmp	w0, #40
+	b.lo	.L_pi5_bad_firmware
+	mov	w1, #0x200000
+	cmp	w0, w1
+	b.hi	.L_pi5_bad_firmware
+	mov	x20, x0
+	add	x13, x19, x0
+	mov	x9, #0x40000000
+	cmp	x13, x9
+	b.hi	.L_pi5_bad_firmware
+
+	// Reservation entries are big-endian address/size pairs terminated by zeros.
+	ldr	w0, [x19, #16]
+	rev	w0, w0
+	cmp	w0, #40
+	b.lo	.L_pi5_bad_firmware
+	tst	w0, #7
+	b.ne	.L_pi5_bad_firmware
+	add	x12, x19, x0
+	ldr	w1, [x19, #8]
+	rev	w1, w1
+	tst	w1, #3
+	b.ne	.L_pi5_bad_firmware
+	add	x14, x19, x1
+	cmp	x14, x13
+	b.hi	.L_pi5_bad_firmware
+	cmp	x14, x12
+	b.lo	.L_pi5_bad_firmware
+.L_pi5_reservation_loop:
+	adds	x9, x12, #16
+	b.cs	.L_pi5_bad_firmware
+	cmp	x9, x14
+	b.hi	.L_pi5_bad_firmware
+	ldp	x0, x1, [x12], #16
+	rev	x0, x0
+	rev	x1, x1
+	orr	x2, x0, x1
+	cbz	x2, .L_pi5_firmware_checked
+	cbz	x1, .L_pi5_bad_firmware
+	adds	x2, x0, x1
+	b.cs	.L_pi5_bad_firmware
+	cmp	x0, x11
+	b.hs	.L_pi5_reservation_loop
+	cmp	x2, x10
+	b.hi	.L_pi5_bad_firmware
+	b	.L_pi5_reservation_loop
+.L_pi5_firmware_checked:
+.else
+	mov	x20, xzr
+.endif
 
 	// Initialize DRAM.
 	ADR_REL	x0, __bss_start
@@ -71,6 +162,8 @@ _start:
 	// Store after clearing BSS; the value remains an untrusted physical address.
 	ADR_REL x4, ARM_BOOT_FIRMWARE_ARGUMENT
 	str	x19, [x4]
+	ADR_REL x4, ARM_BOOT_FIRMWARE_ARGUMENT_SIZE
+	str	x20, [x4]
 
 	// Load the base address of the kernel's translation tables.
 	ldr	x0, PHYS_KERNEL_TABLES_BASE_ADDR // provided by bsp/__board_name__/memory/mmu.rs
@@ -102,6 +195,29 @@ _start:
 	// Jump to Rust code. x0, x1 and x2 hold the function arguments provided to _start_rust().
 	b	_start_rust
 
+.if {CONST_PI5_IMAGE_HEADER}
+.L_pi5_bad_firmware:
+	// Best-effort diagnostic on the firmware-configured BCM2712 debug UART.
+	ldr	x0, =0x107d001000
+	adr	x1, .L_pi5_bad_firmware_message
+.L_pi5_message_loop:
+	ldrb	w2, [x1], #1
+	cbz	w2, .L_parking_loop
+	mov	w3, #0x10000
+.L_pi5_uart_wait:
+	ldr	w4, [x0, #0x18]
+	tbz	w4, #5, .L_pi5_uart_write
+	subs	w3, w3, #1
+	b.ne	.L_pi5_uart_wait
+	b	.L_parking_loop
+.L_pi5_uart_write:
+	str	w2, [x0]
+	b	.L_pi5_message_loop
+.L_pi5_bad_firmware_message:
+	.asciz "Pi5: invalid or overlapping firmware DTB/reservation\r\n"
+	.balign 4
+.endif
+
 	// Infinitely wait for events (aka "park the core").
 .L_parking_loop:
 	wfe
@@ -117,9 +233,7 @@ _start:
 // Entry point for secondary cores, released via PSCI CPU_ON or the classic Raspberry Pi
 // spin-table mechanism (see `cpu::smp`). At this point:
 //
-// - The MMU is disabled.
-// - x1 already holds this core's masked MPIDR_EL1 affinity value (Aff0), computed above before
-//   the branch to this label.
+// - The MMU is disabled. Firmware may call this entry directly with arbitrary x1.
 //------------------------------------------------------------------------------
 _start_secondary:
 	// Only proceed if the core executes in EL2. Park it otherwise.
@@ -127,16 +241,28 @@ _start_secondary:
 	cmp	x0, {CONST_CURRENTEL_EL2}
 	b.ne	.L_parking_loop
 
-	// Compute this core's physical stack top:
-	//
-	//   __secondary_core_stacks_start + (Aff0 * SECONDARY_CORE_STACK_SIZE)
-	//
-	// Aff0 for a secondary core is always >= 1 (core 0 is the boot core and never arrives here).
+	// BCM2712 numbers cores in Aff1; Pi 3/4 use Aff0. Reject unexpected
+	// affinities before touching a stack, including the boot core's identity.
+	mrs	x7, MPIDR_EL1
+	ubfx	x1, x7, #{CONST_CORE_ID_SHIFT}, #8
+	lsl	x2, x1, #{CONST_CORE_ID_SHIFT}
+	eor	x7, x7, x2
+	tst	x7, #0xffffff
+	b.ne	.L_parking_loop
+	ubfx	x7, x7, #32, #8
+	cbnz	x7, .L_parking_loop
+	cmp	x1, #1
+	b.lo	.L_parking_loop
+	cmp	x1, #3
+	b.hi	.L_parking_loop
+
+	// Each secondary owns one 128 KiB slot, indexed from zero.
+	sub	x1, x1, #1
 	ADR_REL	x2, __secondary_core_stacks_start
 	mov	x3, {CONST_SECONDARY_CORE_STACK_SIZE}
 	mul	x4, x1, x3
 	add	x2, x2, x4
-	add	x2, x2, x3          // Exclusive end of *this* core's slice.
+	add	x2, x2, x3
 	mov	sp, x2
 
 	// Load the base address of the kernel's translation tables (shared with the boot core).

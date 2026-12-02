@@ -195,7 +195,8 @@ register_structs! {
     #[allow(non_snake_case)]
     pub RegisterBlock {
         (0x00 => DR: ReadWrite<u32>),
-        (0x04 => _reserved1),
+        (0x04 => RSR_ECR: ReadWrite<u32>),
+        (0x08 => _reserved1),
         (0x18 => FR: ReadOnly<u32, FR::Register>),
         (0x1c => _reserved2),
         (0x24 => IBRD: WriteOnly<u32, IBRD::Register>),
@@ -220,10 +221,16 @@ enum BlockingMode {
     NonBlocking,
 }
 
+const RX_BUFFER_SIZE: usize = 256;
+
 struct PL011UartInner {
     registers: Registers,
     chars_written: usize,
     chars_read: usize,
+    rx_buffer: [char; RX_BUFFER_SIZE],
+    rx_head: usize,
+    rx_len: usize,
+    rx_error: bool,
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -250,26 +257,17 @@ impl PL011UartInner {
             registers: Registers::new(mmio_start_addr),
             chars_written: 0,
             chars_read: 0,
+            rx_buffer: ['\0'; RX_BUFFER_SIZE],
+            rx_head: 0,
+            rx_len: 0,
+            rx_error: false,
         }
     }
 
-    /// Set up baud rate and characteristics.
+    /// Set up 8N1 and the board-specific baud rate.
     ///
-    /// This results in 8N1 and 921_600 baud.
-    ///
-    /// The calculation for the BRD is (we set the clock to 48 MHz in config.txt):
-    /// `(48_000_000 / 16) / 921_600 = 3.2552083`.
-    ///
-    /// This means the integer part is `3` and goes into the `IBRD`.
-    /// The fractional part is `0.2552083`.
-    ///
-    /// `FBRD` calculation according to the PL011 Technical Reference Manual:
-    /// `INTEGER((0.2552083 * 64) + 0.5) = 16`.
-    ///
-    /// Therefore, the generated baud rate divider is: `3 + 16/64 = 3.25`. Which results in a
-    /// genrated baud rate of `48_000_000 / (16 * 3.25) = 923_077`.
-    ///
-    /// Error = `((923_077 - 921_600) / 921_600) * 100 = 0.16%`.
+    /// Pi 3/4 use the existing 48 MHz, approximately 921600 baud setup.
+    /// Pi 5 assumes the device tree's 9.216 MHz debug UART clock and 115200 baud.
     pub fn init(&mut self) {
         // Execution can arrive here while there are still characters queued in the TX FIFO and
         // actively being sent out by the UART hardware. If the UART is turned off in this case,
@@ -294,8 +292,12 @@ impl PL011UartInner {
         // contents of IBRD or FBRD, a LCR_H write must always be performed at the end.
         //
         // Set the baud rate, 8N1 and FIFO enabled.
-        self.registers.IBRD.write(IBRD::BAUD_DIVINT.val(3));
-        self.registers.FBRD.write(FBRD::BAUD_DIVFRAC.val(16));
+        #[cfg(not(feature = "bsp_rpi5"))]
+        let (integer, fractional) = (3, 16);
+        #[cfg(feature = "bsp_rpi5")]
+        let (integer, fractional) = (5, 0);
+        self.registers.IBRD.write(IBRD::BAUD_DIVINT.val(integer));
+        self.registers.FBRD.write(FBRD::BAUD_DIVFRAC.val(fractional));
         self.registers
             .LCR_H
             .write(LCR_H::WLEN::EightBit + LCR_H::FEN::FifosEnabled);
@@ -342,33 +344,54 @@ impl PL011UartInner {
         }
     }
 
-    /// Retrieve a character.
-    fn read_char_converting(&mut self, blocking_mode: BlockingMode) -> Option<char> {
-        // If RX FIFO is empty,
+    fn read_hardware_char(&mut self, blocking_mode: BlockingMode) -> Option<char> {
         if self.registers.FR.matches_all(FR::RXFE::SET) {
-            // immediately return in non-blocking mode.
             if blocking_mode == BlockingMode::NonBlocking {
                 return None;
             }
-
-            // Otherwise, wait until a char was received.
             while self.registers.FR.matches_all(FR::RXFE::SET) {
                 cpu::nop();
             }
         }
-
-        // Read one character.
-        let mut ret = self.registers.DR.get() as u8 as char;
-
-        // Convert carrige return to newline.
-        if ret == '\r' {
-            ret = '\n'
+        let data = self.registers.DR.get();
+        if data & 0x0f00 != 0 { self.rx_error = true; }
+        let mut character = data as u8 as char;
+        if character == '\r' {
+            character = '\n';
         }
-
-        // Update statistics.
         self.chars_read += 1;
+        Some(character)
+    }
 
-        Some(ret)
+    fn enqueue_rx_char(&mut self) -> Option<char> {
+        let character = self.read_hardware_char(BlockingMode::NonBlocking)?;
+        if self.rx_len < RX_BUFFER_SIZE {
+            let tail = (self.rx_head + self.rx_len) % RX_BUFFER_SIZE;
+            self.rx_buffer[tail] = character;
+            self.rx_len += 1;
+        } else {
+            self.rx_error = true;
+        }
+        Some(character)
+    }
+
+    fn clear_rx(&mut self) {
+        self.rx_head = 0;
+        self.rx_len = 0;
+        while self.read_hardware_char(BlockingMode::NonBlocking).is_some() {}
+        self.registers.RSR_ECR.set(0);
+        self.rx_error = false;
+    }
+
+    /// Retrieve a character from the IRQ buffer or directly from the UART.
+    fn read_char_converting(&mut self, blocking_mode: BlockingMode) -> Option<char> {
+        if self.rx_len != 0 {
+            let character = self.rx_buffer[self.rx_head];
+            self.rx_head = (self.rx_head + 1) % RX_BUFFER_SIZE;
+            self.rx_len -= 1;
+            return Some(character);
+        }
+        self.read_hardware_char(blocking_mode)
     }
 }
 
@@ -472,13 +495,23 @@ impl console::interface::Read for PL011Uart {
             .lock(|inner| inner.read_char_converting(BlockingMode::Blocking).unwrap())
     }
 
-    fn clear_rx(&self) {
-        // Read from the RX FIFO until it is indicating empty.
-        while self
-            .inner
+    fn try_read_char(&self) -> Option<char> {
+        self.inner
             .lock(|inner| inner.read_char_converting(BlockingMode::NonBlocking))
-            .is_some()
-        {}
+    }
+
+    fn clear_rx(&self) {
+        self.inner.lock(|inner| inner.clear_rx());
+    }
+
+    fn check_rx(&self) -> Result<(), &'static str> {
+        self.inner.lock(|inner| {
+            if inner.rx_error || inner.registers.RSR_ECR.get() & 0x0f != 0 {
+                Err("UART receive error or buffer overflow")
+            } else {
+                Ok(())
+            }
+        })
     }
 }
 
@@ -504,9 +537,8 @@ impl exception::asynchronous::interface::IRQHandler for PL011Uart {
 
             // Check for any kind of RX interrupt.
             if pending.matches_any(MIS::RXMIS::SET + MIS::RTMIS::SET) {
-                // Echo any received characters.
-                while let Some(c) = inner.read_char_converting(BlockingMode::NonBlocking) {
-                    inner.write_char(c)
+                while let Some(character) = inner.enqueue_rx_char() {
+                    inner.write_char(character);
                 }
             }
         });

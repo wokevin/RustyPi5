@@ -28,7 +28,7 @@ pub mod work_queue;
 pub use arch_cpu::{nop, wait_forever};
 
 #[cfg(target_arch = "aarch64")]
-pub use boot::firmware_boot_argument;
+pub use boot::{firmware_boot_argument, firmware_boot_argument_size};
 
 #[cfg(feature = "test_build")]
 pub use arch_cpu::{qemu_exit_failure, qemu_exit_success};

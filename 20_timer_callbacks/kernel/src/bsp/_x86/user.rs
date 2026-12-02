@@ -9,7 +9,7 @@ mod user_range;
 
 use core::arch::{asm, global_asm};
 #[cfg(feature = "bsp_qemu_x86")]
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 use crate::{bsp, console::interface::Write};
 pub(super) use crate::user::{SYS_READ, SYS_SCRIPT_LOAD, SYS_NET_STATUS, SYS_NET_SEND, SYS_NET_RESULT};
@@ -22,6 +22,17 @@ static PREPARED: AtomicBool = AtomicBool::new(false);
 static SHELL_CPU: AtomicUsize = AtomicUsize::new(usize::MAX);
 #[cfg(feature = "bsp_qemu_x86")]
 static SHELL_STARTED: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "bsp_qemu_x86")]
+static SHELL_PROCESS_STATE: AtomicU8 = AtomicU8::new(PROCESS_NOT_STARTED);
+
+#[cfg(feature = "bsp_qemu_x86")]
+const SHELL_PROCESS_PID: usize = 1;
+#[cfg(feature = "bsp_qemu_x86")]
+const PROCESS_NOT_STARTED: u8 = 0;
+#[cfg(feature = "bsp_qemu_x86")]
+const PROCESS_RUNNING: u8 = 1;
+#[cfg(feature = "bsp_qemu_x86")]
+const PROCESS_STOPPED: u8 = 2;
 
 const PAGE_SIZE: usize = 4096;
 const USER_BASE: usize = 0x1000_0000;
@@ -62,7 +73,7 @@ static WELCOME: [u8; 49] = *b"User A shell (ring 3, unprivileged). Type help.\r\
 #[link_section = ".user_data"]
 static PROMPT: [u8; 17] = *b"User A [ring 3]$ ";
 #[link_section = ".user_data"]
-static HELP: [u8; b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell (no process cleanup yet)\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n".len()] = *b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell (no process cleanup yet)\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n";
+static HELP: [u8; b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  ps         List demo processes\r\n  kill <pid> Stop a process (only PID 1 exists)\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n".len()] = *b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  ps         List demo processes\r\n  kill <pid> Stop a process (only PID 1 exists)\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n";
 #[cfg(feature = "bsp_qemu_x86")]
 #[link_section = ".user_data"]
 static SCRIPT_HELP: [u8; b"script | run <file> | path [directories]\r\n".len()] = *b"script | run <file> | path [directories]\r\n";
@@ -75,6 +86,12 @@ static ID: [u8; 43] = *b"uid=1000(User A) euid=1000(User A) ring=3\r\n";
 static UNKNOWN: [u8; 18] = *b"Unknown command.\r\n";
 #[link_section = ".user_data"]
 static GOODBYE: [u8; 16] = *b"Shell stopped.\r\n";
+#[cfg(feature = "bsp_qemu_x86")]
+#[link_section = ".user_data"]
+static KILL_USAGE: [u8; b"Usage: kill <pid>\r\n".len()] = *b"Usage: kill <pid>\r\n";
+#[cfg(feature = "bsp_qemu_x86")]
+#[link_section = ".user_data"]
+static KILL_FAILED: [u8; b"No such process.\r\n".len()] = *b"No such process.\r\n";
 #[link_section = ".user_data"]
 static CLEAR: [u8; 7] = *b"\x1b[2J\x1b[H";
 #[link_section = ".user_data"]
@@ -205,6 +222,7 @@ pub fn start() -> ! {
     crate::info!("Entering User A shell at ring 3 on CPU {}; kernel pages are supervisor-only.", crate::cpu::smp::core_id().raw());
     #[cfg(feature = "bsp_qemu_x86")]
     {
+        SHELL_PROCESS_STATE.store(PROCESS_RUNNING, Ordering::Release);
         SHELL_STARTED.store(true, Ordering::Release);
         crate::cpu::kernel_worker::verify_cross_core()
             .expect("Kernel worker cross-core verification failed");
@@ -338,6 +356,17 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
     let syscall = context.add(14).read();
     let first = context.add(9).read() as usize;
     let second = context.add(10).read() as usize;
+    #[cfg(feature = "bsp_qemu_x86")]
+    match syscall {
+        crate::user::SYS_PROCESS_LIST => {
+            list_processes();
+            context.add(14).write(0);
+            return;
+        }
+        crate::user::SYS_KILL if first == SHELL_PROCESS_PID => terminate_shell(),
+        crate::user::SYS_EXIT => terminate_shell(),
+        _ => {}
+    }
     let result = match syscall {
         SYS_WRITE => user_write(first, second),
         SYS_READ => user_read(first, second),
@@ -389,6 +418,52 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
         _ => usize::MAX,
     };
     context.add(14).write(result as u64);
+}
+
+#[cfg(feature = "bsp_qemu_x86")]
+fn list_processes() {
+    for byte in b"PID STATE   CPU COMMAND\r\n" { bsp::console::UART.write_char(*byte as char); }
+    for byte in b"1   " { bsp::console::UART.write_char(*byte as char); }
+    let state = match SHELL_PROCESS_STATE.load(Ordering::Acquire) {
+        PROCESS_RUNNING => b"RUNNING " as &[u8],
+        PROCESS_STOPPED => b"STOPPED ",
+        _ => b"STARTING",
+    };
+    for byte in state { bsp::console::UART.write_char(*byte as char); }
+    let cpu = SHELL_CPU.load(Ordering::Acquire);
+    let mut digits = [0u8; 20];
+    let mut length = 0;
+    let mut value = cpu;
+    if value == usize::MAX {
+        digits[0] = b'-';
+        length = 1;
+    } else {
+        loop {
+            digits[length] = b'0' + (value % 10) as u8;
+            length += 1;
+            value /= 10;
+            if value == 0 { break; }
+        }
+        digits[..length].reverse();
+    }
+    for byte in &digits[..length] { bsp::console::UART.write_char(*byte as char); }
+    for byte in b" user-shell\r\n" { bsp::console::UART.write_char(*byte as char); }
+}
+
+#[cfg(feature = "bsp_qemu_x86")]
+fn terminate_shell() -> ! {
+    if SHELL_PROCESS_STATE.compare_exchange(
+        PROCESS_RUNNING, PROCESS_STOPPED, Ordering::AcqRel, Ordering::Acquire
+    ).is_err() {
+        process_terminated();
+    }
+    for byte in b"Process 1 stopped.\r\n" { bsp::console::UART.write_char(*byte as char); }
+    process_terminated()
+}
+
+#[cfg(feature = "bsp_qemu_x86")]
+extern "C" fn process_terminated() -> ! {
+    loop { unsafe { asm!("cli; hlt", options(nomem, nostack)); } }
 }
 
 #[cfg(feature = "bsp_qemu_x86")]
@@ -565,6 +640,34 @@ extern "C" fn user_shell_entry() -> ! {
                 while start < len && line.add(start).read() == b' ' { start += 1; }
                 let mut end = len;
                 while end > start && line.add(end - 1).read() == b' ' { end -= 1; }
+                if word == 2 && len == 2 && line.read() == b'p' && line.add(1).read() == b's' {
+                    user_syscall(crate::user::SYS_PROCESS_LIST, 0, 0);
+                    continue;
+                }
+                if word == 4 && line.read() == b'k' && line.add(1).read() == b'i'
+                    && line.add(2).read() == b'l' && line.add(3).read() == b'l' {
+                    let mut pid = 0usize;
+                    let mut valid = start < end;
+                    let mut index = start;
+                    while index < end {
+                        let byte = line.add(index).read();
+                        if byte < b'0' || byte > b'9' {
+                            valid = false;
+                            break;
+                        }
+                        match pid.checked_mul(10).and_then(|value| value.checked_add((byte - b'0') as usize)) {
+                            Some(value) => pid = value,
+                            None => { valid = false; break; }
+                        }
+                        index += 1;
+                    }
+                    if !valid || pid == 0 {
+                        user_print(core::ptr::addr_of!(KILL_USAGE) as *const u8, KILL_USAGE.len());
+                    } else if user_syscall(crate::user::SYS_KILL, pid, 0) == usize::MAX {
+                        user_print(core::ptr::addr_of!(KILL_FAILED) as *const u8, KILL_FAILED.len());
+                    }
+                    continue;
+                }
                 if word == 4 && len == 4 && line.read() == b'd' && line.add(1).read() == b'a'
                     && line.add(2).read() == b't' && line.add(3).read() == b'e' {
                     user_syscall(crate::user::SYS_DATE, 0, 0);
@@ -649,7 +752,7 @@ extern "C" fn user_shell_entry() -> ! {
                 }
                 4 if line.read() == b'e' && line.add(1).read() == b'x' && line.add(2).read() == b'i' && line.add(3).read() == b't' => {
                     user_print(core::ptr::addr_of!(GOODBYE) as *const u8, GOODBYE.len());
-                    loop { core::arch::asm!("pause", options(nomem, nostack, preserves_flags)); }
+                    user_syscall(crate::user::SYS_EXIT, 0, 0);
                 }
                 4 if line.read() == b'e' && line.add(1).read() == b'c' && line.add(2).read() == b'h' && line.add(3).read() == b'o' => {
                     user_print(core::ptr::addr_of!(LINE_END) as *const u8, LINE_END.len());

@@ -41,6 +41,12 @@ pub const SYS_RMDIR: u64 = 16;
 pub const SYS_AGENT_LOG: u64 = 17;
 /// Display the QEMU demo's UTC calendar clock.
 pub const SYS_DATE: u64 = 18;
+/// List processes in the QEMU single-shell demo.
+pub const SYS_PROCESS_LIST: u64 = 19;
+/// Terminate a process in the QEMU single-shell demo.
+pub const SYS_KILL: u64 = 20;
+/// Terminate the calling process.
+pub const SYS_EXIT: u64 = 21;
 
 /// Agent request text was added.
 pub const AGENT_ADDED: usize = 1;

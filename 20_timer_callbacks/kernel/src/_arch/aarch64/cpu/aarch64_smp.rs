@@ -36,11 +36,8 @@ const MPIDR_AFFINITY_MASK: u64 = 0x00ff_00ff_ffff;
 /// The conduit used to invoke PSCI functions.
 ///
 /// Firmware advertises via the device tree's `psci` node `method` property whether `hvc` or `smc`
-/// should be used. `Hvc` is the common case when a hypervisor/EL2 firmware layer is present (as on
-/// Raspberry Pi 4/5 with the Videocore/ARM Trusted Firmware stack); `Smc` traps directly to EL3.
-///
-/// TODO_VERIFY: confirm the conduit advertised by the Pi 5 device tree (`bcm2712-rpi-5-b.dts`,
-/// `psci { method = "..."; }`) before relying on this on real hardware.
+/// should be used. `Hvc` invokes an EL2 firmware or hypervisor; `Smc` invokes secure firmware.
+/// The reference BCM2712 tree specifies SMC, but the live firmware tree is not yet inspected.
 #[derive(Copy, Clone)]
 pub enum PsciConduit {
     /// Use the `hvc` instruction.

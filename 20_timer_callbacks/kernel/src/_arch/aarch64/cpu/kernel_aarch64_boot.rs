@@ -23,6 +23,9 @@ use tock_registers::interfaces::Writeable;
 #[no_mangle]
 static ARM_BOOT_FIRMWARE_ARGUMENT: AtomicU64 = AtomicU64::new(0);
 
+#[no_mangle]
+static ARM_BOOT_FIRMWARE_ARGUMENT_SIZE: AtomicU64 = AtomicU64::new(0);
+
 /// The unvalidated initial x0 value supplied to the AArch64 boot core.
 ///
 /// On a compatible boot protocol this may be the physical device-tree address.
@@ -32,11 +35,17 @@ pub fn firmware_boot_argument() -> u64 {
     ARM_BOOT_FIRMWARE_ARGUMENT.load(Ordering::Relaxed)
 }
 
+/// The validated size of the firmware argument when it is a Pi 5 device tree.
+pub fn firmware_boot_argument_size() -> u64 {
+    ARM_BOOT_FIRMWARE_ARGUMENT_SIZE.load(Ordering::Relaxed)
+}
+
 // Assembly counterpart to this file.
 global_asm!(
     include_str!("kernel_aarch64_boot.s"),
     CONST_CURRENTEL_EL2 = const 0x8,
-    CONST_CORE_ID_MASK = const 0b11,
+    CONST_PI5_IMAGE_HEADER = const cfg!(feature = "bsp_rpi5") as usize,
+    CONST_CORE_ID_SHIFT = const if cfg!(feature = "bsp_rpi5") { 8 } else { 0 },
     CONST_SECONDARY_CORE_STACK_SIZE = const 128 * 1024
 );
 

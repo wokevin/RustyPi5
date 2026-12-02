@@ -24,6 +24,23 @@ pub(crate) struct Namespace {
     pub(crate) sectors: u64,
 }
 
+/// Device-reported NGUID and EUI-64, requiring at least one nonzero identifier.
+/// These identifiers are not authenticated and cannot prove exclusive ownership.
+#[cfg(any(test, feature = "pi5_nvme_device_access"))]
+pub(crate) fn namespace_identifiers(data: &[u8]) -> Result<([u8; 16], [u8; 8]), &'static str> {
+    if data.len() != 4096 {
+        return Err("Invalid Identify Namespace response length");
+    }
+    let mut nguid = [0; 16];
+    let mut eui64 = [0; 8];
+    nguid.copy_from_slice(&data[104..120]);
+    eui64.copy_from_slice(&data[120..128]);
+    if nguid == [0; 16] && eui64 == [0; 8] {
+        return Err("NVMe namespace has no NGUID or EUI-64");
+    }
+    Ok((nguid, eui64))
+}
+
 /// Parse the 4096-byte NVM Identify Namespace response.
 ///
 /// This accepts only active namespaces with 512-byte logical blocks, no

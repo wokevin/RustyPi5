@@ -6,6 +6,9 @@
 
 pub mod heap_alloc;
 pub mod mmu;
+#[cfg(target_arch = "aarch64")]
+#[path = "_arch/aarch64/memory/aarch64_dma.rs"]
+pub mod dma;
 
 use crate::{bsp, common};
 use core::{

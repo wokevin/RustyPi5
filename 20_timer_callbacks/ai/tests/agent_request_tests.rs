@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-#[path = "../kernel/src/agent_request.rs"]
+#[path = "../kernel/agent_request.rs"]
 mod agent_request;
 
 use agent_request::{Request, CAPACITY};

@@ -9,6 +9,8 @@ dependencies = [
  "aarch64-cpu",
  "debug-symbol-types",
  "linked_list_allocator",
+ "model-compute",
+ "model-format",
  "qemu-exit",
  "test-macros",
  "test-types",
@@ -44,6 +46,9 @@ checksum = "e322f259d225fbae43a1b053b2dc6a5968a6bdf8b205f5de684dab485b95030e"
 [[package]]
 name = "model-compute"
 version = "0.1.0"
+dependencies = [
+ "model-format",
+]
 
 [[package]]
 name = "model-format"
@@ -71,6 +76,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbe448f377a7d6961e30f5955f9b8d106c3f5e449d493ee1b125c1d43c2b5179"
 dependencies = [
  "proc-macro2",
+]
+
+[[package]]
+name = "rustypi5-installer"
+version = "0.1.0"
+dependencies = [
+ "RustyPi5",
 ]
 
 [[package]]

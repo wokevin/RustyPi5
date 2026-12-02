@@ -19,9 +19,10 @@ pub mod idt;
 #[path = "_x86/x86_bsp_memory.rs"]
 pub mod memory;
 #[cfg(feature = "bsp_qemu_x86")]
-#[path = "../agent_request.rs"]
+#[path = "../../../ai/kernel/agent_request.rs"]
 mod agent_request;
 #[cfg(feature = "bsp_qemu_x86")]
+#[path = "../../../ai/kernel/agent_shell_commands.rs"]
 mod agent_shell_commands;
 #[cfg(feature = "bsp_qemu_x86")]
 mod network_shell;

@@ -29,12 +29,44 @@ fn blob(structure: &[u8], strings: &[u8]) -> Vec<u8> {
 fn example() -> Vec<u8> {
     let mut data = Vec::new();
     node(&mut data, b""); property(&mut data, 0, b"raspberrypi,5-model-b\0");
-    node(&mut data, b"pcie@1000110000"); property(&mut data, 11, &[0, 0, 0, 1]);
+    node(&mut data, b"pcie@1000120000"); property(&mut data, 11, &[0, 0, 0, 1]);
     word(&mut data, 2); word(&mut data, 2); word(&mut data, 9);
     blob(&data, b"compatible\0reg\0")
 }
 fn is_error(data: &[u8], expected: Error) {
     assert!(matches!(DeviceTree::parse(data), Err(ref actual) if *actual == expected));
+}
+
+#[test]
+fn finds_pi5_firmware_64_bit_dma_window() {
+    let mut stream = Vec::new();
+    node(&mut stream, b"");
+    property(&mut stream, 0, b"raspberrypi,5-model-b\0");
+    node(&mut stream, b"pcie@1000120000");
+    property(&mut stream, 0, b"brcm,bcm2712-pcie\0");
+    let mut reg = Vec::new();
+    for cell in [0x10, 0x0012_0000, 0, 0x9310] { word(&mut reg, cell); }
+    property(&mut stream, 11, &reg);
+    let mut ranges = Vec::new();
+    for cell in [
+        0x0200_0000, 0, 0, 0x1f, 0, 0, 0x0040_0000,
+        0x4300_0000, 0x10, 0, 0, 0, 0x10, 0,
+        0x0300_0000, 0xff, 0xffff_f000, 0x10, 0x0013_0000, 0, 0x1000,
+    ] {
+        word(&mut ranges, cell);
+    }
+    property(&mut stream, 15, &ranges);
+    word(&mut stream, 2); word(&mut stream, 2); word(&mut stream, 9);
+    let data = blob(&stream, b"compatible\0reg\0dma-ranges\0");
+    let tree = DeviceTree::parse(&data).unwrap();
+
+    assert!(tree.is_pi5_model_b().unwrap());
+    let window = tree.pcie1_dma_window().unwrap().unwrap();
+    assert_eq!(window.bus_start, 0x10_0000_0000);
+    assert_eq!(window.physical_start, 0);
+    assert_eq!(window.size, 0x10_0000_0000);
+    assert_eq!(window.translate(0x0010_0000, 4096), Some(0x10_0010_0000));
+    assert_eq!(window.translate(0x10_0000_0000, 1), None);
 }
 
 #[test]
@@ -44,12 +76,34 @@ fn walks_nodes_properties_and_repeats() {
         let mut events = tree.events();
         assert_eq!(events.next(), Ok(Some(Event::BeginNode(b""))));
         assert_eq!(events.next(), Ok(Some(Event::Property { name: b"compatible", value: b"raspberrypi,5-model-b\0" })));
-        assert_eq!(events.next(), Ok(Some(Event::BeginNode(b"pcie@1000110000"))));
+        assert_eq!(events.next(), Ok(Some(Event::BeginNode(b"pcie@1000120000"))));
         assert_eq!(events.next(), Ok(Some(Event::Property { name: b"reg", value: &[0, 0, 0, 1] })));
         assert_eq!(events.next(), Ok(Some(Event::EndNode)));
         assert_eq!(events.next(), Ok(Some(Event::EndNode)));
         assert_eq!(events.next(), Ok(None)); assert_eq!(events.next(), Ok(None));
     }
+}
+
+#[test]
+fn checks_pi5_compatibility_only_at_root_and_rejects_bad_properties() {
+    assert!(DeviceTree::parse(&example()).unwrap().is_pi5_model_b().unwrap());
+    for (root, child, expected) in [
+        (b"other,board\0".as_slice(), b"raspberrypi,5-model-b\0".as_slice(), Ok(false)),
+        (b"raspberrypi,5-model-b\0brcm,bcm2712\0".as_slice(), b"other,child\0".as_slice(), Ok(true)),
+        (b"raspberrypi,5-model-b".as_slice(), b"other,child\0".as_slice(), Err(Error::InvalidProperty)),
+        (b"raspberrypi,5-model-b\0\0".as_slice(), b"other,child\0".as_slice(), Err(Error::InvalidProperty)),
+    ] {
+        let mut stream = Vec::new(); node(&mut stream, b""); property(&mut stream, 0, root);
+        node(&mut stream, b"child"); property(&mut stream, 0, child);
+        word(&mut stream, 2); word(&mut stream, 2); word(&mut stream, 9);
+        let data = blob(&stream, b"compatible\0");
+        assert_eq!(DeviceTree::parse(&data).unwrap().is_pi5_model_b(), expected);
+    }
+    let mut stream = Vec::new(); node(&mut stream, b"");
+    property(&mut stream, 0, b"other\0"); property(&mut stream, 0, b"raspberrypi,5-model-b\0");
+    word(&mut stream, 2); word(&mut stream, 9);
+    let data = blob(&stream, b"compatible\0");
+    assert_eq!(DeviceTree::parse(&data).unwrap().is_pi5_model_b(), Err(Error::InvalidProperty));
 }
 
 #[test]

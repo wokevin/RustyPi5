@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+#![no_std]
+
+//! Scalar transformer primitives for quantized matrix-vector multiplication and RMS normalization.
+//!
+//! GGUF tensor rows can also be read from a caller-provided random-access source.
+//! These primitives are not a complete model loader or inference runtime.
+
+const BLOCK_ELEMENTS: usize = 32;
+
+/// The supported GGML block layouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeightFormat {
+    /// A little-endian binary16 scale and 16 packed bytes per 32 weights.
+    Q4_0,
+    /// A little-endian binary16 scale and 32 signed bytes per 32 weights.
+    Q8_0,
+}
+
+/// Invalid dimensions, lengths, parameters, inputs or arithmetic results.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The input and output dimensions must be nonzero and the input a multiple of 32.
+    InvalidDimensions,
+    /// The required matrix byte length cannot be represented.
+    SizeOverflow,
+    /// The matrix must contain exactly the expected number of bytes.
+    InvalidWeightsLength,
+    /// Inputs, scales or operation parameters must be finite and valid.
+    NonFiniteInput,
+    /// Finite inputs produced a non-finite output during arithmetic.
+    NonFiniteResult,
+}
+
+fn abs_f32(value: f32) -> f32 {
+    f32::from_bits(value.to_bits() & 0x7fff_ffff)
+}
+
+fn exp_nonpositive(value: f32) -> f32 {
+    const LN_2: f32 = 0.69314718056;
+    const INV_LN_2: f32 = 1.44269504089;
+    if value < -103.972084 { return 0.0; }
+    let scaled = value * INV_LN_2;
+    let exponent = (scaled - 0.5) as i32;
+    if exponent < -149 { return 0.0; }
+    let remainder = value - exponent as f32 * LN_2;
+    let polynomial = 1.0 + remainder * (1.0 + remainder * (0.5 + remainder * (1.0 / 6.0
+        + remainder * (1.0 / 24.0 + remainder * (1.0 / 120.0
+        + remainder * (1.0 / 720.0 + remainder / 5040.0))))));
+    let power = if exponent < -126 {
+        f32::from_bits(1u32 << (exponent + 149))
+    } else {
+        f32::from_bits(((exponent + 127) as u32) << 23)
+    };
+    polynomial * power
+}
+
+fn sqrt_f32(value: f32) -> f32 {
+    // The bare-metal no_std target has no float sqrt; seed Newton iteration from exponent bits.
+    if value == 0.0 { return value; }
+    let (value, scale) = if value.to_bits() & 0x7f80_0000 == 0 {
+        (value * 16_777_216.0, 1.0 / 4096.0)
+    } else {
+        (value, 1.0)
+    };
+    let mut estimate = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
+    for _ in 0..5 { estimate = 0.5 * (estimate + value / estimate); }
+    estimate * scale
+}
+
+/// Apply root-mean-square normalization with per-element weights.
+///
+/// `epsilon` must be positive and finite. The scaled sum-of-squares calculation
+/// avoids overflowing when finite inputs are very large. Invalid dimensions,
+/// parameters or inputs leave `output` unchanged. If multiplication by a weight
+/// overflows, earlier output elements may already have been written.
+pub fn rms_norm(
+    input: &[f32],
+    weights: &[f32],
+    epsilon: f32,
+    output: &mut [f32],
+) -> Result<(), Error> {
+    if input.is_empty() || input.len() != weights.len() || input.len() != output.len() {
+        return Err(Error::InvalidDimensions);
+    }
+    if !epsilon.is_finite() || epsilon <= 0.0
+        || input.iter().any(|value| !value.is_finite())
+        || weights.iter().any(|weight| !weight.is_finite())
+    {
+        return Err(Error::NonFiniteInput);
+    }
+
+    let maximum = input.iter().fold(0.0f32, |current, value| {
+        let absolute = abs_f32(*value);
+        if absolute > current { absolute } else { current }
+    });
+    let scaled_sum = if maximum == 0.0 {
+        0.0
+    } else {
+        input.iter().map(|value| { let scaled = *value / maximum; scaled * scaled }).sum::<f32>()
+    };
+    let mean_scaled_square = scaled_sum / input.len() as f32;
+    let sqrt_epsilon = sqrt_f32(epsilon);
+
+    if maximum <= sqrt_epsilon {
+        let scale = maximum / sqrt_epsilon;
+        let divisor = sqrt_f32(1.0 + scale * scale * mean_scaled_square);
+        for ((value, weight), result) in input.iter().zip(weights).zip(output.iter_mut()) {
+            let normalized = (*value / sqrt_epsilon) / divisor;
+            let weighted = normalized * *weight;
+            if !weighted.is_finite() { return Err(Error::NonFiniteResult); }
+            *result = weighted;
+        }
+    } else {
+        let epsilon_scale = sqrt_epsilon / maximum;
+        let divisor = sqrt_f32(mean_scaled_square + epsilon_scale * epsilon_scale);
+        for ((value, weight), result) in input.iter().zip(weights).zip(output.iter_mut()) {
+            let normalized = (*value / maximum) / divisor;
+            let weighted = normalized * *weight;
+            if !weighted.is_finite() { return Err(Error::NonFiniteResult); }
+            *result = weighted;
+        }
+    }
+    Ok(())
+}
+
+/// Convert finite logits to probabilities using max-subtracted softmax.
+///
+/// Uses a bounded-range polynomial exponential and no allocation. Input and
+/// output lengths must match and be nonzero. Validation happens before output is
+/// modified; the resulting probabilities sum approximately to one. Finite logits
+/// can still have a difference too large to represent, which is treated as zero
+/// probability for that entry.
+pub fn softmax(logits: &[f32], probabilities: &mut [f32]) -> Result<(), Error> {
+    if logits.is_empty() || logits.len() != probabilities.len() {
+        return Err(Error::InvalidDimensions);
+    }
+    if logits.iter().any(|logit| !logit.is_finite()) {
+        return Err(Error::NonFiniteInput);
+    }
+
+    let maximum = logits.iter().fold(f32::NEG_INFINITY, |current, value| {
+        if *value > current { *value } else { current }
+    });
+    let mut total = 0.0f32;
+    for logit in logits {
+        total += exp_nonpositive(*logit - maximum);
+    }
+    if !total.is_finite() || total <= 0.0 {
+        return Err(Error::NonFiniteResult);
+    }
+    for (logit, probability) in logits.iter().zip(probabilities.iter_mut()) {
+        *probability = exp_nonpositive(*logit - maximum) / total;
+    }
+    Ok(())
+}
+
+fn half_to_f32(bits: u16) -> f32 {
+    let sign = ((bits as u32) & 0x8000) << 16;
+    let exponent = ((bits as u32) >> 10) & 0x1f;
+    let fraction = (bits as u32) & 0x3ff;
+    let result = if exponent == 0 {
+        if fraction == 0 {
+            sign
+        } else {
+            let shift = fraction.leading_zeros() - 21;
+            sign | ((113 - shift) << 23) | ((fraction << shift & 0x3ff) << 13)
+        }
+    } else if exponent == 31 {
+        sign | 0x7f80_0000 | (fraction << 13)
+    } else {
+        sign | ((exponent + 112) << 23) | (fraction << 13)
+    };
+    f32::from_bits(result)
+}
+
+/// Multiply a row-major quantized matrix by a vector, writing one value per row.
+///
+/// Each row has `input.len()` weights and must consist of whole 32-element
+/// blocks. Q4_0 uses the low nibbles for the first 16 elements of each block
+/// and the high nibbles for the next 16. The exact weight length is required.
+/// Invalid dimensions, sizes, or non-finite inputs leave `output` unchanged.
+/// Finite inputs can still overflow during arithmetic; IEEE floating-point
+/// results are returned without clamping. This scalar implementation is not
+/// optimized and does not establish support for an entire model architecture.
+pub fn matvec(
+    format: WeightFormat,
+    weights: &[u8],
+    input: &[f32],
+    output: &mut [f32],
+) -> Result<(), Error> {
+    if input.is_empty() || input.len() % BLOCK_ELEMENTS != 0 || output.is_empty() {
+        return Err(Error::InvalidDimensions);
+    }
+    let block_bytes = match format { WeightFormat::Q4_0 => 18, WeightFormat::Q8_0 => 34 };
+    let blocks_per_row = input.len() / BLOCK_ELEMENTS;
+    let row_bytes = blocks_per_row.checked_mul(block_bytes).ok_or(Error::SizeOverflow)?;
+    let total_bytes = row_bytes.checked_mul(output.len()).ok_or(Error::SizeOverflow)?;
+    if weights.len() != total_bytes { return Err(Error::InvalidWeightsLength); }
+    if input.iter().any(|value| !value.is_finite()) { return Err(Error::NonFiniteInput); }
+    for block in weights.chunks_exact(block_bytes) {
+        let scale = half_to_f32(u16::from_le_bytes([block[0], block[1]]));
+        if !scale.is_finite() { return Err(Error::NonFiniteInput); }
+    }
+    for (row, result) in output.iter_mut().enumerate() {
+        let mut sum = 0.0f32;
+        let row_data = &weights[row * row_bytes..(row + 1) * row_bytes];
+        for (block_index, block) in row_data.chunks_exact(block_bytes).enumerate() {
+            let scale = half_to_f32(u16::from_le_bytes([block[0], block[1]]));
+            let vector = &input[block_index * BLOCK_ELEMENTS..(block_index + 1) * BLOCK_ELEMENTS];
+            match format {
+                WeightFormat::Q4_0 => {
+                    for i in 0..16 {
+                        let packed = block[2 + i];
+                        sum += scale * ((packed & 15) as i32 - 8) as f32 * vector[i];
+                        sum += scale * ((packed >> 4) as i32 - 8) as f32 * vector[i + 16];
+                    }
+                }
+                WeightFormat::Q8_0 => {
+                    for i in 0..BLOCK_ELEMENTS {
+                        sum += scale * (block[2 + i] as i8) as f32 * vector[i];
+                    }
+                }
+            }
+        }
+        *result = sum;
+    }
+    Ok(())
+}
+
+/// Compute one unmasked scaled dot-product attention result for a single query.
+///
+/// `keys` and `values` are row-major sequences with `query.len()` elements per
+/// row. `scratch` must hold two arrays of `keys.len() / query.len()` floats: scores
+/// followed by probabilities. Inputs are validated before output changes. A later
+/// arithmetic overflow may leave a prefix of output written. This function does
+/// not apply causal or padding masks and does not implement multi-head attention.
+pub fn scaled_dot_product_attention(
+    query: &[f32],
+    keys: &[f32],
+    values: &[f32],
+    output: &mut [f32],
+    scratch: &mut [f32],
+) -> Result<(), Error> {
+    if query.is_empty() || keys.is_empty() || keys.len() % query.len() != 0
+        || values.len() != keys.len() || output.len() != query.len()
+    {
+        return Err(Error::InvalidDimensions);
+    }
+    let sequence_length = keys.len() / query.len();
+    let required = sequence_length.checked_mul(2).ok_or(Error::SizeOverflow)?;
+    if scratch.len() < required { return Err(Error::InvalidDimensions); }
+    if query.iter().chain(keys).chain(values).any(|value| !value.is_finite()) {
+        return Err(Error::NonFiniteInput);
+    }
+
+    let scale = 1.0 / sqrt_f32(query.len() as f32);
+    let (scores, probabilities) = scratch[..required].split_at_mut(sequence_length);
+    for (row, score) in keys.chunks_exact(query.len()).zip(scores.iter_mut()) {
+        let mut dot = 0.0f32;
+        for (query_value, key_value) in query.iter().zip(row) {
+            dot += *query_value * *key_value;
+        }
+        *score = dot * scale;
+        if !score.is_finite() { return Err(Error::NonFiniteResult); }
+    }
+    softmax(scores, probabilities)?;
+
+    for dimension in 0..query.len() {
+        let mut result = 0.0f32;
+        for (row, probability) in values.chunks_exact(query.len()).zip(probabilities.iter()) {
+            result += row[dimension] * *probability;
+        }
+        if !result.is_finite() { return Err(Error::NonFiniteResult); }
+        output[dimension] = result;
+    }
+    Ok(())
+}
+
+/// Random-access model bytes. The reported length and file contents must remain
+/// stable throughout an operation; implementations must fill the requested slice
+/// or return an error.
+pub trait ModelSource {
+    /// Source-specific read error.
+    type Error;
+
+    /// Length of the model file in bytes.
+    fn len(&self) -> u64;
+
+    /// Read exactly `out.len()` bytes beginning at an absolute file offset.
+    fn read_exact_at(&mut self, offset: u64, out: &mut [u8]) -> Result<(), Self::Error>;
+}
+
+/// Failure to read or compute a GGUF quantized matrix.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TensorError<E> {
+    /// The descriptor's GGML type is not Q4_0 or Q8_0.
+    UnsupportedType(u32),
+    /// The descriptor must be a two-dimensional matrix matching input and output.
+    InvalidDimensions,
+    /// A file position or matrix size cannot be represented.
+    SizeOverflow,
+    /// The complete tensor is not present within the reported source length.
+    TensorOutOfBounds,
+    /// Scratch space must hold at least one complete quantized row.
+    ScratchTooSmall,
+    /// An activation or quantization scale is not finite.
+    NonFiniteInput,
+    /// A computed row produced a non-finite result.
+    NonFiniteResult,
+    /// Reading a tensor row failed.
+    Source(E),
+}
+
+/// Compute one GGUF Q4_0 or Q8_0 matrix-vector product by streaming rows.
+///
+/// `tensor` must come from the directory of the same stable GGUF source and
+/// `data_offset` from its successful `model_format::inspect_tensors` call. GGUF
+/// dimension 0 is the input width and dimension 1 is the output height. The
+/// source length and the complete tensor extent are checked before reading;
+/// scratch needs only one quantized row, and no allocation is performed.
+///
+/// Preflight errors do not modify `output` or read tensor data. If a later read
+/// fails or a row contains a non-finite scale, earlier output rows have already
+/// been written; the failing row and remaining rows are unchanged. This checks
+/// only the selected tensor, not overlap, model integrity, or architecture.
+pub fn matvec_tensor<S: ModelSource>(
+    source: &mut S,
+    data_offset: u64,
+    tensor: &model_format::Tensor<'_>,
+    input: &[f32],
+    output: &mut [f32],
+    scratch: &mut [u8],
+) -> Result<(), TensorError<S::Error>> {
+    let (format, block_bytes) = match tensor.kind {
+        2 => (WeightFormat::Q4_0, 18usize),
+        8 => (WeightFormat::Q8_0, 34usize),
+        kind => return Err(TensorError::UnsupportedType(kind)),
+    };
+    if tensor.dimensions.len() != 2 || input.is_empty() || input.len() % BLOCK_ELEMENTS != 0
+        || output.is_empty() || tensor.dimensions[0] != input.len() as u64
+        || tensor.dimensions[1] != output.len() as u64
+    {
+        return Err(TensorError::InvalidDimensions);
+    }
+    let row_bytes = (input.len() / BLOCK_ELEMENTS).checked_mul(block_bytes)
+        .ok_or(TensorError::SizeOverflow)?;
+    let tensor_bytes = (row_bytes as u64).checked_mul(output.len() as u64)
+        .ok_or(TensorError::SizeOverflow)?;
+    let start = data_offset.checked_add(tensor.offset).ok_or(TensorError::SizeOverflow)?;
+    let end = start.checked_add(tensor_bytes).ok_or(TensorError::SizeOverflow)?;
+    if end > source.len() { return Err(TensorError::TensorOutOfBounds); }
+    if scratch.len() < row_bytes { return Err(TensorError::ScratchTooSmall); }
+    if input.iter().any(|value| !value.is_finite()) { return Err(TensorError::NonFiniteInput); }
+    let row_buffer = &mut scratch[..row_bytes];
+    for (row, result) in output.iter_mut().enumerate() {
+        let position = start + (row as u64) * row_bytes as u64;
+        source.read_exact_at(position, row_buffer).map_err(TensorError::Source)?;
+        match matvec(format, row_buffer, input, core::slice::from_mut(result)) {
+            Ok(()) => {}
+            Err(Error::NonFiniteInput) => return Err(TensorError::NonFiniteInput),
+            Err(Error::NonFiniteResult) => return Err(TensorError::NonFiniteResult),
+            Err(Error::SizeOverflow) => return Err(TensorError::SizeOverflow),
+            Err(Error::InvalidDimensions) | Err(Error::InvalidWeightsLength) => {
+                return Err(TensorError::InvalidDimensions);
+            }
+        }
+    }
+    Ok(())
+}

@@ -35,8 +35,7 @@ pub mod irq_map {
     /// The non-secure physical timer IRQ number.
     pub const ARM_NS_PHYSICAL_TIMER: IRQNumber = IRQNumber::new(30);
 
-    // TODO_VERIFY: PL011 UART on Pi 5 is hosted on RP1, routed through the GIC via
-    // RP1's own interrupt controller. This SPI number is a rpi4 placeholder and
-    // must be checked against bcm2712-rpi-5-b.dtsi / RP1 datasheet.
+    // Pi 5 debug UART is GIC SPI 121, whose interrupt ID is 32 + 121.
+    // Pi 4's existing PL011 mapping also uses interrupt ID 153.
     pub(in crate::bsp) const PL011_UART: IRQNumber = IRQNumber::new(153);
 }

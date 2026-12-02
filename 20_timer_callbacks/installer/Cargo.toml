@@ -1,0 +1,20 @@
+[package]
+name = "rustypi5-installer"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+pi5-nvme = ["libkernel", "libkernel/pi5_nvme_device_access"]
+
+[dependencies]
+libkernel = { package = "RustyPi5", path = "../kernel", optional = true }
+
+[lib]
+path = "src/nvme_installer.rs"
+
+[[bin]]
+name = "rustypi5-nvme-installer"
+path = "src/pi5_installer_main.rs"
+required-features = ["pi5-nvme"]
+test = false
+bench = false

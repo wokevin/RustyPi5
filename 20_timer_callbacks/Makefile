@@ -20,9 +20,7 @@ ifdef DEBUG_PRINTS
     FEATURES = --features debug_prints
 endif
 
-# Optional: use PSCI CPU_ON instead of the classic spin-table release mechanism on Pi 3/4 builds.
-# Needed for QEMU (raspi3b/raspi4b), whose emulated firmware implements PSCI, not the real
-# hardware's ROM spin-table polling loop.
+# Enable QEMU-specific behavior. Pi 3/4 secondary CPUs use the spin-table path.
 ifdef QEMU_PSCI
     FEATURES += --features qemu
 endif
@@ -117,6 +115,12 @@ KERNEL_ELF_TTABLES_DEPS = $(KERNEL_ELF_RAW) $(KERNEL_ELF_RAW_DEPS) \
 
 KERNEL_ELF = $(KERNEL_ELF_TTABLES)
 
+INSTALL_KERNEL ?=
+INSTALL_DTB ?=
+INSTALL_ELF_RAW = target/$(TARGET)/release/rustypi5-nvme-installer
+INSTALL_ELF_PATCHED = $(INSTALL_ELF_RAW)_ttables
+INSTALL_BIN = target/rustypi5-nvme-installer.img
+
 
 
 ##--------------------------------------------------------------------------------------------------
@@ -156,7 +160,7 @@ EXEC_TT_TOOL       = $(PYTHON) $(TT_TOOL_PATH)/main.py
 ##--------------------------------------------------------------------------------------------------
 ## Targets
 ##--------------------------------------------------------------------------------------------------
-.PHONY: all doc qemu chainboot clippy clean readelf objdump nm check
+.PHONY: all doc qemu chainboot clippy clean readelf objdump nm check installer
 
 all: $(KERNEL_BIN)
 
@@ -280,6 +284,26 @@ gdb-opt0: RUSTC_MISC_ARGS += -C opt-level=0
 gdb gdb-opt0: $(KERNEL_ELF)
 	$(call color_header, "Launching GDB")
 	@gdb-multiarch -q $(KERNEL_ELF)
+
+
+
+##--------------------------------------------------------------------------------------------------
+## Standalone Pi 5 NVMe installer
+##--------------------------------------------------------------------------------------------------
+.PHONY: installer
+
+ifeq ($(BSP),rpi5)
+installer:
+	@test -n "$(INSTALL_KERNEL)" || (echo "Set INSTALL_KERNEL to the prepatched Pi 5 kernel binary"; exit 1)
+	@test -f "$(INSTALL_KERNEL)" || (echo "INSTALL_KERNEL does not exist: $(INSTALL_KERNEL)"; exit 1)
+	@test -n "$(INSTALL_DTB)" || (echo "Set INSTALL_DTB to a Raspberry Pi 5 Model B DTB"; exit 1)
+	@test -f "$(INSTALL_DTB)" || (echo "INSTALL_DTB does not exist: $(INSTALL_DTB)"; exit 1)
+	@$(call color_header, "Building experimental Pi 5 NVMe installer")
+	@$(PYTHON) -B tools/build_pi5_installer.py --kernel "$(INSTALL_KERNEL)" --dtb "$(INSTALL_DTB)" $(if $(INSTALL_KERNEL_SHA256),--kernel-sha256 "$(INSTALL_KERNEL_SHA256)") $(if $(INSTALL_DTB_SHA256),--dtb-sha256 "$(INSTALL_DTB_SHA256)")
+else
+installer:
+	@$(call color_header, "The standalone installer is only supported for BSP=rpi5")
+endif
 
 
 

@@ -6,7 +6,7 @@
 //! does not map firmware memory, translate bus addresses, or configure devices.
 
 const HEADER_SIZE: usize = 40;
-const MAX_SIZE: usize = 2 * 1024 * 1024;
+pub const MAX_SIZE: usize = 2 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
 
 /// Errors in the flattened device-tree envelope or structure.
@@ -65,6 +65,37 @@ pub struct CompatibleMatches<'a> {
     pub selected: Option<NodeMatch<'a>>,
 }
 
+/// A PCIe bus-address window for DMA to physical memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PcieDmaWindow {
+    /// First bus address in the window.
+    pub bus_start: u64,
+    /// First physical address in the window.
+    pub physical_start: u64,
+    /// Number of bytes covered by the window.
+    pub size: u64,
+}
+
+impl PcieDmaWindow {
+    /// Translate a physical buffer range into its PCIe bus address.
+    pub fn translate(&self, physical: u64, size: u64) -> Option<u64> {
+        let physical_end = physical.checked_add(size)?;
+        let window_end = self.physical_start.checked_add(self.size)?;
+        let bus_end = self.bus_start.checked_add(self.size)?;
+        if size == 0 || physical < self.physical_start || physical_end > window_end {
+            return None;
+        }
+        let bus_address = self.bus_start.checked_add(physical - self.physical_start)?;
+        if bus_address.checked_add(size)? > bus_end {
+            return None;
+        }
+        Some(bus_address)
+    }
+}
+
+pub(crate) const PI5_PCIE_HOST_BASE: u64 = 0x10_0012_0000;
+pub(crate) const PI5_PCIE_HOST_SIZE: u64 = 0x9310;
+
 #[derive(Clone, Copy)]
 struct ScanNode<'a> {
     name: &'a [u8],
@@ -73,6 +104,16 @@ struct ScanNode<'a> {
     compatible_seen: bool,
     status_seen: bool,
     matched: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PropertyScanNode<'a> {
+    enabled: bool,
+    compatible_seen: bool,
+    status_seen: bool,
+    matched: bool,
+    property_seen: bool,
+    property: Option<&'a [u8]>,
 }
 
 fn compatible_contains(value: &[u8], wanted: &[u8]) -> Result<bool, Error> {
@@ -154,6 +195,132 @@ impl<'a> DeviceTree<'a> {
     pub fn events(&self) -> Events<'a> {
         Events { structure: self.structure, strings: self.strings, at: 0, depth: 0,
             children: 0, root_seen: false, root_closed: false, finished: false }
+    }
+
+    /// Check the root compatible property for Raspberry Pi 5 Model B.
+    /// A match does not establish that the tree is authentic or usable by firmware.
+    pub fn is_pi5_model_b(&self) -> Result<bool, Error> {
+        let mut events = self.events();
+        let mut seen = false;
+        let mut matched = false;
+        while let Some(event) = events.next()? {
+            match event {
+                Event::BeginNode(name) if !name.is_empty() => break,
+                Event::Property { name: b"compatible", value } => {
+                    if seen { return Err(Error::InvalidProperty); }
+                    seen = true;
+                    matched = compatible_contains(value, b"raspberrypi,5-model-b")?;
+                }
+                Event::EndNode => break,
+                _ => {}
+            }
+        }
+        Ok(matched)
+    }
+
+    /// Find a property on an enabled node containing an exact compatible string.
+    ///
+    /// A missing status means enabled; a disabled ancestor disables its subtree.
+    /// The whole tree is scanned before returning, and malformed or duplicate
+    /// compatible, status or requested properties cause an error. Matches are
+    /// counted in end-node order, so `selection` selects one without allocation.
+    pub fn find_compatible_property(
+        &self,
+        wanted: &[u8],
+        property_name: &[u8],
+        selection: usize,
+    ) -> Result<Option<&'a [u8]>, Error> {
+        if wanted.is_empty() || wanted.contains(&0) || property_name.is_empty() || property_name.contains(&0) {
+            return Err(Error::InvalidQuery);
+        }
+        let empty = PropertyScanNode { enabled: true, compatible_seen: false,
+            status_seen: false, matched: false, property_seen: false, property: None };
+        let mut stack = [empty; MAX_DEPTH];
+        let mut depth = 0usize;
+        let mut matches = 0usize;
+        let mut selected = None;
+        let mut events = self.events();
+        while let Some(event) = events.next()? {
+            match event {
+                Event::BeginNode(_) => {
+                    let enabled = depth == 0 || stack[depth - 1].enabled;
+                    stack[depth] = PropertyScanNode { enabled, ..empty };
+                    depth += 1;
+                }
+                Event::Property { name, value } => {
+                    let current = &mut stack[depth - 1];
+                    if name == b"compatible" {
+                        if current.compatible_seen { return Err(Error::InvalidProperty); }
+                        current.compatible_seen = true;
+                        current.matched = compatible_contains(value, wanted)?;
+                    } else if name == b"status" {
+                        if current.status_seen { return Err(Error::InvalidProperty); }
+                        current.status_seen = true;
+                        current.enabled &= status_enabled(value)?;
+                    } else if name == property_name {
+                        if current.property_seen { return Err(Error::InvalidProperty); }
+                        current.property_seen = true;
+                        current.property = Some(value);
+                    }
+                }
+                Event::EndNode => {
+                    depth -= 1;
+                    let node = stack[depth];
+                    if node.enabled && node.matched {
+                        if matches == selection { selected = node.property; }
+                        matches += 1;
+                    }
+                }
+            }
+        }
+        Ok(selected)
+    }
+
+    /// Read a 64-bit DMA range for the BCM2712 external PCIe host.
+    ///
+    /// This validates the host's register base and size and parses 64-bit PCIe
+    /// address, physical address and size cells. The prefetchable flag does not
+    /// change the address translation. It does not prove that the range is
+    /// programmed in hardware or that the PCIe host is operational.
+    pub fn pcie1_dma_window(&self) -> Result<Option<PcieDmaWindow>, Error> {
+        for selection in 0..8 {
+            let Some(reg) = self.find_compatible_property(b"brcm,bcm2712-pcie", b"reg", selection)? else {
+                return Ok(None);
+            };
+            if reg.len() < 16 {
+                return Err(Error::InvalidProperty);
+            }
+            let reg_base = (u64::from(u32_at(reg, 0)?) << 32) | u64::from(u32_at(reg, 4)?);
+            if reg_base != PI5_PCIE_HOST_BASE {
+                continue;
+            }
+            let reg_size = (u64::from(u32_at(reg, 8)?) << 32) | u64::from(u32_at(reg, 12)?);
+            if reg_size < PI5_PCIE_HOST_SIZE {
+                return Err(Error::InvalidProperty);
+            }
+            let Some(ranges) = self.find_compatible_property(b"brcm,bcm2712-pcie", b"dma-ranges", selection)? else {
+                return Ok(None);
+            };
+            if ranges.is_empty() || ranges.len() % 28 != 0 {
+                return Err(Error::InvalidProperty);
+            }
+            for at in (0..ranges.len()).step_by(28) {
+                let flags = u32_at(ranges, at)?;
+                let bus_start = (u64::from(u32_at(ranges, at + 4)?) << 32)
+                    | u64::from(u32_at(ranges, at + 8)?);
+                let physical_start = (u64::from(u32_at(ranges, at + 12)?) << 32)
+                    | u64::from(u32_at(ranges, at + 16)?);
+                let size = (u64::from(u32_at(ranges, at + 20)?) << 32)
+                    | u64::from(u32_at(ranges, at + 24)?);
+                if flags & 0x0300_0000 == 0x0300_0000 && size != 0
+                    && bus_start.checked_add(size).is_some()
+                    && physical_start.checked_add(size).is_some() {
+                    return Ok(Some(PcieDmaWindow { bus_start, physical_start, size }));
+                }
+            }
+            return Ok(None);
+        }
+        Ok(None)
     }
 
     /// Find enabled nodes containing an exact compatible string.

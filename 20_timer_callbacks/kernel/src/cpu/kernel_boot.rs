@@ -13,4 +13,4 @@ mod arch_boot;
 mod arch_boot;
 
 #[cfg(target_arch = "aarch64")]
-pub use arch_boot::firmware_boot_argument;
+pub use arch_boot::{firmware_boot_argument, firmware_boot_argument_size};

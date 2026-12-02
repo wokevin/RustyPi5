@@ -4,9 +4,11 @@ import argparse
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests" / "integration"))
 from mkdir_qemu_tests import boot
 
 

@@ -3,7 +3,9 @@
 //! Bounded sector access for future storage services. Not a userspace capability.
 
 #[cfg(feature = "bsp_rpi5")]
-mod nvme_namespace;
+pub(crate) mod nvme_namespace;
+#[cfg(feature = "pi5_nvme_write_sector")]
+pub(crate) mod nvme_controller_identity;
 
 /// Block device interface using 512-byte sector addresses.
 pub(crate) trait BlockDevice {

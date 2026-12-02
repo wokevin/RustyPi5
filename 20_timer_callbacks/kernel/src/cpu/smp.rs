@@ -105,12 +105,12 @@ impl Cpu {
 ///
 /// The BSP selects which one applies to a given board.
 pub trait SmpReleaseMethod {
-    /// Release the core identified by `id`, pointing it at `entry_point` with its stack pointer
-    /// initialized to `stack_top`.
+    /// Release the core identified by `id` at `entry_point` using the provided stack reservation.
+    /// AArch64 firmware receives a physical entry address; its startup assembly chooses the stack.
     ///
     /// # Safety
     ///
-    /// - `entry_point` must be a valid function pointer that never returns.
+    /// - `entry_point` must identify valid, non-returning startup code for the release mechanism.
     /// - `stack_top` must point to the exclusive end of a stack region reserved solely for this
     ///   core; it must not overlap any other core's stack or memory region.
     unsafe fn release_core(
@@ -144,8 +144,8 @@ pub fn cores() -> &'static [Cpu] {
 ///
 /// # Safety
 ///
-/// - `entry_point` must be a valid function pointer that never returns, expecting to run on a
-///   freshly released secondary core.
+/// - `entry_point` must identify non-returning startup code in the address space required by
+///   the release mechanism (a physical address for AArch64 firmware).
 /// - `stack_top_for_core` must return a unique, valid, exclusive-end stack address for each core
 ///   id it is called with.
 pub unsafe fn bring_up_all_cores(

@@ -834,3 +834,69 @@ fn disk_failures_are_reported_not_treated_as_empty_files() {
         Some("Injected disk failure")
     );
 }
+
+#[cfg(feature = "pi5_nvme_model_probe")]
+#[test]
+fn filesystem_model_source_inspects_and_computes_from_disk() {
+    use filesystem::model_source::FileModelSource;
+    use model_compute::{matvec_tensor, ModelSource};
+    use model_format::{inspect, inspect_tensors, Source, Tensor};
+
+    let mut model = b"GGUF".to_vec();
+    model.extend(3u32.to_le_bytes());
+    model.extend(1u64.to_le_bytes());
+    model.extend(0u64.to_le_bytes());
+    model.extend(6u64.to_le_bytes());
+    model.extend(b"weight");
+    model.extend(2u32.to_le_bytes());
+    model.extend(32u64.to_le_bytes());
+    model.extend(2u64.to_le_bytes());
+    model.extend(2u32.to_le_bytes());
+    model.extend(0u64.to_le_bytes());
+    let padded = (model.len() + 31) / 32 * 32;
+    model.resize(padded, 0);
+    for value in [0x99, 0x77] {
+        model.extend(0x3c00u16.to_le_bytes());
+        model.extend([value; 16]);
+    }
+    let mut disk = Disk::open();
+    disk.inode(8, |node| node[32..40].copy_from_slice(&(model.len() as u64).to_le_bytes()));
+    disk.change(ROOT + 11 * 8, |sector| {
+        sector.fill(0);
+        sector[..model.len()].copy_from_slice(&model);
+    });
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let mut source = FileModelSource::open(&fs, &mut disk, 0, b"/README.txt", USER).unwrap();
+    assert_eq!(source.len(), model.len() as u64);
+    let metadata = inspect(&mut source).unwrap();
+    let mut found = None;
+    let data_offset = inspect_tensors(&mut source, &metadata, |t| {
+        found = Some((t.dimensions.to_vec(), t.kind, t.offset));
+    }).unwrap();
+    let (dimensions, kind, offset) = found.unwrap();
+    let tensor = Tensor { name: "weight", dimensions: &dimensions, kind, offset };
+    let mut result = [0.0; 2];
+    let mut scratch = [0u8; 18];
+    matvec_tensor(&mut source, data_offset, &tensor, &[1.0; 32], &mut result, &mut scratch).unwrap();
+    assert_eq!(result, [32.0, -32.0]);
+    assert_eq!(source.read_exact(&mut [0u8; 37]), Err("Model read past end of file"));
+    let mut first = [0u8; 2];
+    source.read_exact(&mut first).unwrap();
+    assert_eq!(first, 0x3c00u16.to_le_bytes());
+    assert_eq!(source.read_exact_at(u64::MAX, &mut [0]), Err("Model read offset overflow"));
+}
+
+#[cfg(feature = "pi5_nvme_model_probe")]
+#[test]
+fn filesystem_model_source_rejects_unauthorized_paths_and_reports_io() {
+    use filesystem::model_source::FileModelSource;
+    use model_format::Source;
+
+    let mut disk = Disk::open();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert!(matches!(FileModelSource::open(&fs, &mut disk, 0, b"/home/usera/welcome.txt", OTHER), Err("Path unavailable")));
+    assert!(matches!(FileModelSource::open(&fs, &mut disk, 0, b"/", USER), Err("Path unavailable")));
+    disk.fail_at = Some(ROOT + 11 * 8);
+    let mut source = FileModelSource::open(&fs, &mut disk, 0, b"/README.txt", USER).unwrap();
+    assert_eq!(source.read_exact(&mut [0; 4]), Err("Injected disk failure"));
+}

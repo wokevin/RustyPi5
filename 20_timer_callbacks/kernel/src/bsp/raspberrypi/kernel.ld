@@ -26,10 +26,9 @@ NUM_SECONDARY_CORES = MAX_SUPPORTED_CORES - 1;
  */
 __kernel_virt_start_addr = ((0xffffffffffffffff - __kernel_virt_addr_space_size) + 1);
 
-__rpi_phys_dram_start_addr = 0;
-
 /* The physical address at which the the kernel binary will be loaded by the Raspberry's firmware */
 __rpi_phys_binary_load_addr = 0x80000;
+BOOT_CORE_STACK_SIZE = 512K;
 
 
 ENTRY(__rpi_phys_binary_load_addr)
@@ -127,6 +126,26 @@ SECTIONS
     ASSERT((. & PAGE_MASK) == 0, "Secondary core stacks region is not page aligned")
 
     /***********************************************************************************************
+    * Boot Core Stack
+    *
+    * Keep the physical-to-virtual offset identical to the kernel image so that the early
+    * PC-relative stack address and the post-MMU virtual address refer to the same storage.
+    * The preceding page is deliberately absent from the translation tables.
+    ***********************************************************************************************/
+    . += PAGE_SIZE;
+    .boot_core_stack (NOLOAD) : AT(__rpi_phys_binary_load_addr + (ADDR(.boot_core_stack) - __kernel_virt_start_addr))
+    {
+        __boot_core_stack_start = .;
+        . += BOOT_CORE_STACK_SIZE;
+        __boot_core_stack_end_exclusive = .;
+    } :segment_boot_core_stack
+
+    /* Image size includes NOLOAD storage and the guard, but excludes virtual-only MMIO space. */
+    __kernel_image_size = __boot_core_stack_end_exclusive - __kernel_virt_start_addr;
+
+    ASSERT((. & PAGE_MASK) == 0, "End of boot core stack is not page aligned")
+
+    /***********************************************************************************************
     * MMIO Remap Reserved
     ***********************************************************************************************/
     __mmio_remap_start = .;
@@ -134,25 +153,6 @@ SECTIONS
     __mmio_remap_end_exclusive = .;
 
     ASSERT((. & PAGE_MASK) == 0, "MMIO remap reservation is not page aligned")
-
-    /***********************************************************************************************
-    * Guard Page
-    ***********************************************************************************************/
-    . += PAGE_SIZE;
-
-    /***********************************************************************************************
-    * Boot Core Stack
-    ***********************************************************************************************/
-    .boot_core_stack (NOLOAD) : AT(__rpi_phys_dram_start_addr)
-    {
-        __boot_core_stack_start = .;         /*   ^             */
-                                             /*   | stack       */
-        . += __rpi_phys_binary_load_addr;    /*   | growth      */
-                                             /*   | direction   */
-        __boot_core_stack_end_exclusive = .; /*   |             */
-    } :segment_boot_core_stack
-
-    ASSERT((. & PAGE_MASK) == 0, "End of boot core stack is not page aligned")
 
     /***********************************************************************************************
     * Misc

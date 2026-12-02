@@ -11,22 +11,28 @@ pub mod gpt;
 #[allow(dead_code)]
 #[path = "filesystem/allocator.rs"]
 mod allocator;
-#[cfg(any(test, feature = "bsp_qemu_x86"))]
+#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
 #[path = "filesystem/mkdir_test.rs"]
 pub(crate) mod mkdir_test;
-#[cfg(any(test, feature = "bsp_qemu_x86"))]
+#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
 #[path = "filesystem/write_file.rs"]
 pub(crate) mod write_file;
-#[cfg(any(test, feature = "bsp_qemu_x86"))]
+#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
 #[path = "filesystem/delete.rs"]
 pub(crate) mod delete;
-#[cfg(feature = "bsp_qemu_x86")]
+#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
 #[path = "../../tools/write_journal.rs"]
 mod write_journal;
+#[cfg(any(test, feature = "pi5_nvme_root"))]
+#[path = "filesystem/pi5_root_session.rs"]
+pub mod pi5_root_session;
 #[cfg(feature = "bsp_qemu_x86")]
 mod ata;
 #[cfg(feature = "bsp_qemu_x86")]
 pub mod shell;
+#[cfg(feature = "pi5_nvme_model_probe")]
+#[path = "../../ai/kernel/filesystem_model_adapter.rs"]
+pub(crate) mod model_source;
 
 /// Sector access required by the filesystem; addresses are absolute disk LBAs.
 ///
@@ -454,6 +460,18 @@ impl Filesystem {
             return Err("File exceeds buffer capacity");
         }
         self.read_node_at(disk, &node, 0, output)
+    }
+
+    /// Return the size of an authorized regular file.
+    pub fn file_size(
+        &self,
+        disk: &mut impl SectorRead,
+        inode: u32,
+        user: Identity,
+    ) -> Result<u64, &'static str> {
+        let node = self.authorized_node(disk, inode, user)?;
+        if node.directory { return Err(UNAVAILABLE); }
+        Ok(node.size)
     }
 
     /// Read at most `output.len()` bytes from an authorized file at `offset`.

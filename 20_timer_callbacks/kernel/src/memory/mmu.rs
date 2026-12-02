@@ -233,6 +233,38 @@ pub unsafe fn kernel_map_mmio(
     Ok(virt_addr + offset_into_start_page)
 }
 
+/// Map a physical RAM range read-only and return the virtual address of its first byte.
+///
+/// This uses normal cacheable memory attributes, unlike `kernel_map_mmio`.
+/// A failed new mapping does not return the allocated virtual pages to the allocator.
+///
+/// # Safety
+///
+/// The caller must guarantee that the range is ordinary RAM, remains immutable
+/// while accessed, and has no conflicting memory-type aliases or overlapping
+/// mutable references.
+pub unsafe fn kernel_map_readonly_ram(
+    name: &'static str,
+    start_addr: Address<Physical>,
+    size: usize,
+) -> Result<Address<Virtual>, &'static str> {
+    if size == 0 || start_addr.as_usize().checked_add(size).is_none() {
+        return Err("Invalid physical RAM range");
+    }
+    let descriptor = MMIODescriptor::new(start_addr, size);
+    let phys_region = MemoryRegion::from(descriptor);
+    let offset_into_start_page = start_addr.offset_into_page();
+    let num_pages = NonZeroUsize::new(phys_region.num_pages()).ok_or("Requested 0 pages")?;
+    let virt_region = page_alloc::kernel_mmio_va_allocator().lock(|allocator| allocator.alloc(num_pages))?;
+    let attributes = AttributeFields {
+        mem_attributes: MemAttributes::CacheableDRAM,
+        acc_perms: AccessPermissions::ReadOnly,
+        execute_never: true,
+    };
+    kernel_map_at_unchecked(name, &virt_region, &phys_region, &attributes)?;
+    Ok(virt_region.start_addr() + offset_into_start_page)
+}
+
 /// Try to translate a kernel virtual page address to a physical page address.
 ///
 /// Will only succeed if there exists a valid mapping for the input page.

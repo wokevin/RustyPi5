@@ -7,3 +7,4 @@ edition = "2021"
 path = "src/model_compute.rs"
 
 [dependencies]
+model-format = { path = "../model-format" }

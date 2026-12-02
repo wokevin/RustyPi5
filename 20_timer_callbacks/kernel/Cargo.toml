@@ -14,11 +14,24 @@ bsp_host = []
 bsp_hyperv_x86 = []
 bsp_qemu_x86 = ["qemu"]
 test_build = ["qemu-exit"]
+# Diagnostic only: requires a powered, firmware-initialized Pi 5 external PCIe host.
+pi5_pcie_probe = []
+# Explicitly opt in to DMA-based NVMe Identify Controller/Namespace commands.
+pi5_nvme_identify = ["pi5_pcie_probe", "bsp_rpi5"]
+# Also create an I/O queue and inspect the primary GPT (read-only).
+pi5_nvme_read_sector = ["pi5_nvme_identify"]
+# Compile guarded namespace write and flush support; no writes occur unless a caller requests them.
+pi5_nvme_write_sector = ["pi5_nvme_read_sector"]
+# Expose an experimental, explicitly invoked, scoped raw NVMe device session.
+pi5_nvme_device_access = ["pi5_nvme_write_sector"]
+# Experimental serial filesystem session on an exclusively owned NVMe namespace.
+pi5_nvme_root = ["pi5_nvme_device_access"]
+# Validate RustyPi5FS metadata through the read-only NVMe reader at startup.
+pi5_nvme_filesystem_probe = ["pi5_nvme_read_sector"]
+# Also inspect the metadata of /home/usera/model.gguf; no inference or writes.
+pi5_nvme_model_probe = ["pi5_nvme_filesystem_probe", "model-format", "model-compute"]
 
-# When building for QEMU (raspi3b/raspi4b), secondary cores must be released via PSCI CPU_ON.
-# QEMU's emulated firmware implements PSCI, not the classic Raspberry Pi ROM spin-table mechanism
-# that real hardware uses, so the spin-table mailbox writes are otherwise silently ignored and no
-# secondary core ever wakes up.
+# Enable QEMU-specific behavior; Pi 3/4 use the Raspberry Pi spin-table release path.
 # On x86_64, enable QEMU's legacy COM1 UART instead of the Hyper-V console stub.
 qemu = []
 
@@ -34,6 +47,8 @@ linked_list_allocator = { version = "0.10.x", default-features = false, features
 # Optional dependencies
 tock-registers = { version = "0.8.x", default-features = false, features = ["register_types"], optional = true }
 qemu-exit = { version = "3.x.x", optional = true }
+model-format = { path = "../ai/model-format", optional = true }
+model-compute = { path = "../ai/model-compute", optional = true }
 
 # Platform specific dependencies
 [target.'cfg(target_arch = "aarch64")'.dependencies]

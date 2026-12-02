@@ -16,6 +16,9 @@
 
 extern crate alloc;
 
+#[cfg(feature = "pi5_nvme_root")]
+mod pi5_root_console;
+
 use libkernel::{
     bsp, cpu, driver, exception, info, memory, state, time,
 };
@@ -43,9 +46,8 @@ const INCREMENTS_PER_CORE: u64 = 100_000;
 /// and incrementing in a tight loop), which is what actually stresses the cross-core exclusion
 /// guarantee.
 ///
-/// Prints a "thread N" style identity line before starting and after finishing, using the core's
-/// raw affinity value (which is a flat `0..N` index on Raspberry Pi's single-cluster topology) as
-/// the thread number.
+/// Prints the core's raw affinity value before starting and after finishing.
+/// On Pi 5 this value is not a flat CPU index.
 #[cfg(not(feature = "bsp_qemu_x86"))]
 fn hammer_shared_counter() {
     let thread_id = cpu::smp::core_id().raw();
@@ -92,19 +94,62 @@ unsafe fn kernel_init() -> ! {
     // Initialize all device drivers.
     driver::driver_manager().init_drivers_and_irqs();
 
+    #[cfg(all(feature = "bsp_rpi5", feature = "pi5_pcie_probe"))]
+    let pcie_dma_window = {
+        let physical = cpu::firmware_boot_argument();
+        let size = cpu::firmware_boot_argument_size();
+        if physical == 0 || size < 40 || size > libkernel::device_tree::MAX_SIZE as u64 {
+            libkernel::warn!("Pi 5 PCIe diagnostic: firmware DTB extent is unavailable");
+            None
+        } else {
+            match memory::mmu::kernel_map_readonly_ram(
+                "Pi 5 firmware DTB",
+                memory::Address::<memory::Physical>::new(physical as usize),
+                size as usize,
+            ) {
+                Ok(address) => {
+                    let bytes = core::slice::from_raw_parts(address.as_usize() as *const u8, size as usize);
+                    match libkernel::device_tree::DeviceTree::parse(bytes)
+                        .and_then(|tree| tree.pcie1_dma_window()) {
+                        Ok(window) => window,
+                        Err(error) => {
+                            libkernel::warn!("Pi 5 PCIe diagnostic: firmware DTB rejected: {:?}", error);
+                            None
+                        }
+                    }
+                }
+                Err(error) => {
+                    libkernel::warn!("Pi 5 PCIe diagnostic: cannot map firmware DTB: {}", error);
+                    None
+                }
+            }
+        }
+    };
+
     #[cfg(not(feature = "bsp_host"))]
     bsp::memory::mmu::kernel_add_mapping_records_for_precomputed();
 
-    // On boards using the classic spin-table release mechanism (Pi 3/4 real hardware only — QEMU
-    // uses PSCI instead, see the `qemu` feature), the mailbox addresses are physical and must be
-    // mapped into the kernel's virtual address space before any write through them is attempted
-    // (writes happen post-MMU-enable). This must run before the state transition below, since
-    // mapping goes through `InitStateLock`-protected structures that are only writable during the
-    // `Init` state.
+    #[cfg(all(feature = "bsp_rpi5", feature = "pi5_pcie_probe", not(feature = "pi5_nvme_root")))]
+    if let Err(message) = bsp::driver::probe_firmware_pcie(pcie_dma_window) {
+        libkernel::warn!("Pi 5 PCIe diagnostic: {}", message);
+    }
+
+    #[cfg(feature = "pi5_nvme_root")]
+    {
+        let result = bsp::driver::with_nvme_namespace(pcie_dma_window, &mut |session| {
+            pi5_root_console::run(session)
+        });
+        match result {
+            Ok(()) => libkernel::info!("NVMe root session stopped; controller shut down."),
+            Err(error) => libkernel::warn!("NVMe root unavailable or stopped: {}", error),
+        }
+        cpu::wait_forever();
+    }
+
+    // Map Pi 3/4 firmware spin-table mailboxes before leaving the Init state.
     #[cfg(all(
         not(feature = "bsp_host"),
-        any(feature = "bsp_rpi3", feature = "bsp_rpi4"),
-        not(feature = "qemu")
+        any(feature = "bsp_rpi3", feature = "bsp_rpi4")
     ))]
     if let Err(x) = bsp::cpu::init_smp_mailboxes() {
         panic!("Error initializing SMP spin-table mailboxes: {}", x);
@@ -141,6 +186,10 @@ unsafe fn kernel_init() -> ! {
         }
 
         let entry_point = _start_secondary as usize;
+        #[cfg(target_arch = "aarch64")]
+        let entry_point = memory::mmu::try_kernel_virt_addr_to_phys_addr(
+            memory::Address::<memory::Virtual>::new(entry_point),
+        ).expect("Secondary entry point is not mapped").as_usize();
 
         let brought_up = cpu::smp::bring_up_all_cores(entry_point, |id| {
             bsp::memory::secondary_core_stack_top_exclusive(id).as_usize()

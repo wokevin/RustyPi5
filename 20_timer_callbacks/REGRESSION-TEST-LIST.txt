@@ -1,0 +1,508 @@
+RustyPi5 regression tests and reasoning
+Status: 2026-11-29
+
+Scope and how to read this list
+-------------------------------
+This is a test-by-test inventory of the current 20_timer_callbacks work and
+related host tools, grouped by responsibility. A named Rust function is one
+individual test; a Python integration script is one test scenario containing
+several checks. The entries name what is checked, why it matters, and known
+limits. Other historical tutorials are not fully inventoried here. A listed test
+is not necessarily run on every change, and existence of a test is not a claim
+that it passed today. Details and additional cases are in the named files.
+
+Use a disposable image, never a physical drive, for the disk tests. Host fixtures,
+in-memory overlays and emulators are not evidence that physical hardware works.
+
+MODEL FILE ACCESS AND COMPUTATION
+---------------------------------
+20_timer_callbacks/tests/integration/filesystem_tests.rs, enabled with
+pi5_nvme_model_probe:
+- filesystem_model_source_inspects_and_computes_from_disk: reads a synthetic
+  GGUF through the filesystem, parses metadata and tensor descriptors, computes
+  two quantized rows, rejects reads beyond EOF/overflow and confirms sequential
+  position after a rejected read. Why: the reader/compute adapter must agree on
+  offsets and expose malformed source failures.
+- filesystem_model_source_rejects_unauthorized_paths_and_reports_io: rejects a
+  private file for another identity and a directory, and propagates a disk read
+  error. Why: model access must not bypass file permissions or mask failures.
+  Missing: actual Pi NVMe/controller behavior, concurrent file changes, power
+  interruption, multi-sector model tensor data and a real large GGUF model.
+
+20_timer_callbacks/ai/model-format/tests/metadata.rs:
+- inspect_metadata_and_leave_tensor_data_unread: identity and header position;
+  prevents accidental consumption of weights.
+- truncation_is_always_an_error: every truncated prefix must fail; avoids treating
+  incomplete input as a valid header.
+- invalid_headers_values_and_duplicates_fail: rejects wrong headers, types and
+  duplicate selected fields; prevents ambiguous metadata.
+- excessive_sizes_and_nesting_fail: rejects oversized or deeply nested values;
+  keeps untrusted metadata bounded.
+
+20_timer_callbacks/ai/model-format/tests/tensors.rs:
+- reads_directory_and_alignment_without_consuming_weights: verifies descriptors,
+  padding and data start; essential to later offset calculations.
+- rejects_truncated_directory_and_padding: incomplete entries/padding fail.
+- rejects_invalid_shape_offset_and_alignment: invalid dimensions, arithmetic,
+  names, offsets and limits fail instead of being accepted.
+  Missing: tensor type/byte-size/overlap validation, weights integrity, all model
+  architectures and compatibility with arbitrary real GGUF files.
+
+20_timer_callbacks/ai/model-compute/tests/quantized_matvec_tests.rs:
+- q4_nibbles_are_split_into_two_halves and
+  q4_all_packed_values_match_individual_element_expectations: Q4 nibble layout;
+  incorrect ordering silently produces incorrect inference.
+- q8_signed_values_multiple_rows_and_blocks: signed Q8 and row/block indexing.
+- binary16_scales_include_subnormal_and_negative_zero: scale conversion edges.
+- invalid_inputs_leave_all_output_untouched: dimensions, lengths, NaNs and
+  infinities fail before producing a success-shaped result.
+
+20_timer_callbacks/ai/model-compute/tests/normalization_tests.rs:
+- rms_norm_matches_reference_values_and_handles_zero_vectors: weighted RMS
+  scaling and the zero-vector case.
+- rms_norm_is_stable_for_large_finite_values: scaled sum-of-squares avoids an
+  intermediate square overflow.
+- rms_norm_rejects_bad_dimensions_parameters_and_inputs: invalid calls fail
+  before changing output.
+- rms_norm_reports_non_finite_weighted_results: arithmetic overflow is explicit.
+
+20_timer_callbacks/ai/model-compute/tests/softmax_tests.rs:
+- softmax_matches_reference_distribution_and_normalizes: probabilities match a
+  known distribution and sum to one.
+- softmax_is_stable_for_extreme_logits: max subtraction avoids overflow and
+  underflow produces zero for negligible entries.
+- softmax_rejects_bad_dimensions_and_non_finite_logits: invalid input leaves
+  output unchanged.
+
+20_timer_callbacks/ai/model-compute/tests/attention_tests.rs:
+- scaled_attention_combines_softmax_scores_with_value_rows: scaled query/key
+  scores feed softmax probabilities and a weighted value sum.
+- scaled_attention_rejects_invalid_shapes_and_non_finite_inputs_without_output_changes:
+  invalid inputs fail before output mutation.
+- scaled_attention_reports_score_overflow_before_writing_output: invalid numeric
+  results are reported rather than silently used.
+  Missing: masks, multiple heads, causal attention and device performance.
+
+20_timer_callbacks/ai/model-compute/tests/gguf_streamed_matvec_tests.rs:
+- inspected_gguf_matrices_are_read_one_row_at_a_time: reader-to-compute offsets
+  for Q4_0 and Q8_0 and bounded row buffering.
+- preflight_rejects_bad_descriptors_without_reading_or_writing: unsupported
+  types, dimensions, bounds, overflow and scratch/activation failures.
+- later_read_or_invalid_scale_preserves_unfinished_rows: read and scale failures
+  disclose partial-result behavior rather than claiming success.
+  Missing: complete inference, tokenizer, attention masks and multi-head orchestration,
+  Q4_K, model quality, ARM floating-point execution and performance, and actual
+  device-backed inference.
+
+HOST FILESYSTEM AND DISK SAFETY
+-------------------------------
+20_timer_callbacks/tests/integration/filesystem_tests.rs:
+- mkdir_transaction_creates_a_directory_visible_after_remount: committed changes
+  remain visible on remount.
+- mkfile_creates_private_empty_file_and_refuses_invalid_requests: file creation
+  respects access and invalid-input rules.
+- file_write_allocates_replaces_checks_permissions_and_recovers: data replacement,
+  authorization and journal recovery; prevents silent lost or unauthorized writes.
+- multi_block_allocation_updates_both_bitmap_sectors_at_boundary: allocation
+  spanning bitmap sectors does not corrupt neighboring allocation state.
+- mkdir_replays_committed_transaction_after_metadata_write_failure: recovery
+  completes a committed directory after an injected metadata failure.
+- mkdir_rejects_denied_duplicate_and_invalid_requests_without_writes: failed
+  requests must not mutate disk state.
+- deletion_prepares_tombstone_and_reclaims_file_blocks: deletion metadata and
+  block release are consistent.
+- deletion_checks_parent_permissions_sticky_bit_and_current_directory: deletion
+  enforces parent authority and directory restrictions.
+- gpt_inspection_returns_partition_details_without_writes: inspection is read-only.
+- gpt_inspection_propagates_io_and_checksum_errors: corruption/I/O is not ignored.
+- gpt_inspection_handles_a_full_table_and_counts_duplicate_types: full-table
+  traversal catches ambiguous partition selection.
+- gpt_rejects_usable_range_including_backup_header: bounds exclude backup GPT.
+- mount_rejects_missing_duplicate_and_unaligned_roots: refuses ambiguous/invalid roots.
+- gpt_rejects_overlapping_or_out_of_bounds_partitions: avoids accepting unsafe extents.
+- gpt_accepts_adjacent_partitions_and_ignores_unused_entries: valid neighbors work.
+- browsing_uses_real_metadata_and_contents: lookups return actual disk content.
+- hidden_paths_cannot_be_guessed_or_traversed: denied paths stay inaccessible.
+- direct_inode_operations_cannot_bypass_inaccessible_ancestors: inode access must
+  not evade ancestor permissions.
+- inode_operations_recheck_parent_permissions_and_report_io_failure: revalidation
+  fails closed after metadata changes or I/O errors.
+- inaccessible_root_denies_direct_inode_operations: root denial is respected.
+- path_limits_are_exact_and_long_relative_cwd_is_reported: boundaries are explicit.
+- cat_streams_multiple_sectors_and_stops_at_exact_file_size: no bytes beyond EOF.
+- raw_file_read_enforces_capacity_permissions_and_disk_errors: no truncation
+  presented as a whole-file success.
+- offset_reads_obey_sector_boundaries_and_end_of_file: unaligned and EOF reads.
+- offset_reads_check_permissions_and_report_partial_io_failure: authorization and
+  partial-output error semantics across sector boundaries.
+- changed_inode_extents_are_rejected_after_mount and
+  changed_parent_cannot_create_a_cycle_after_mount: revalidate mutable metadata.
+- owner_and_group_bits_do_not_fall_back_to_world_bits: prevent permission bypass.
+- corrupt_headers_bitmaps_and_inode_checksums_are_rejected: detect corrupt metadata.
+- checksummed_but_invalid_extents_names_and_parents_are_rejected: valid checksum
+  is not mistaken for valid structure.
+- duplicate_names_and_unknown_inode_types_are_rejected and
+  unsupported_superblock_version_and_oversized_count_are_rejected: refuse
+  ambiguous or unsupported formats.
+- disk_failures_are_reported_not_treated_as_empty_files: storage failures surface.
+  Missing: real power-loss/device-cache semantics, malicious concurrent mutation,
+  multiple real identities, large model files and physical Pi SSD validation.
+
+20_timer_callbacks/tests/write_journal_tests.rs:
+- commit_persists_all_changes_and_clears_the_journal: successful commit lifecycle.
+- interruption_at_every_write_and_flush_recovers_old_or_new_state: simulated
+  interruptions do not yield a mixed committed state.
+- recovery_itself_can_be_interrupted_and_retried: replay is retryable.
+- corrupt_or_out_of_range_requests_never_write_targets,
+  corrupt_log_data_never_partially_replays, and
+  checksummed_journal_cannot_replay_into_protected_sectors: reject bad journals
+  before damaging protected data.
+- committed_data_survives_closing_a_disposable_disk_file: persistence in a host file.
+  Missing: physical disk flush/atomicity guarantees and real power cuts.
+
+20_timer_callbacks/tests/integration/storage_range_tests.rs:
+- rejects_invalid_range_and_overflow: construction checks invalid bounds.
+- confines_reads_and_writes_to_assigned_relative_range: no out-of-range I/O.
+- nested_ranges_remain_inside_original_assignment: nested bounds remain confined.
+- underlying_device_errors_are_propagated: callers see underlying failures.
+- journal_operates_only_on_its_bounded_storage_view: journal respects the view.
+  Missing: ownership/authorization enforcement and real device isolation.
+
+20_timer_callbacks/tests/block_allocator_tests.rs:
+- first_fit_allocates_across_bytes_and_reuses_released_blocks: expected allocation.
+- fragmentation_and_failure_do_not_mutate_bitmap: failure leaves state intact.
+- rejects_invalid_bitmap_and_unallocated_reserved_blocks: invalid inputs fail.
+- release_rejects_double_free_and_keeps_adjacent_bits: prevent neighboring damage.
+- allocator_respects_end_of_partial_bitmap_byte: trailing bits are not allocated.
+  Missing: integration into a durable allocator and concurrent ownership checks.
+
+20_timer_callbacks/installer/tests/nvme_installer_tests.rs (in-memory device):
+- install_produces_mountable_root_and_boot_files: validates GPT checksums, FAT
+  chains, kernel and multi-sector device-tree bytes, and a newly formatted root.
+- invalid_boot_payloads_never_write: rejects invalid kernel headers and empty or
+  oversized device trees before any write.
+- invalid_inputs_and_changed_geometry_do_not_write: rejects invalid plans before
+  modifying the target.
+- target_confirmation_is_exact_and_checked_before_writes: exposes layout and
+  requires exact confirmation matching the selected serial and namespace.
+- invalid_missing_or_changed_identity_prevents_writes: rejects invalid or
+  unavailable identity, a changed identity, or changed device capacity.
+- write_flush_and_readback_failures_stop_installation: propagates injected I/O
+  failures before publishing the primary GPT.
+- boot_partition_capacity_accounts_for_both_payloads: checks exact combined
+  kernel and device-tree cluster capacity and rejects an excess.
+  Run with `cargo test --offline -p rustypi5-installer`. Missing: real serial UI
+  and administrator authentication, power-loss guarantees, firmware boot,
+  persistent Pi filesystem, and hardware validation.
+
+20_timer_callbacks/installer/tests/nvme_installer_bridge_tests.rs (in-memory session):
+- bridge_forwards_io_and_propagates_errors: verifies session I/O and errors pass through.
+- confirmed_install_runs_through_bridge_and_verifies_readback: formats and checks
+  the in-memory target through the bridge.
+- confirmation_and_identity_recheck_gate_writes_through_bridge: wrong confirmation
+  or a changed namespace prevents writes. These do not exercise real NVMe DMA.
+
+20_timer_callbacks/installer/tests/nvme_installer_input_tests.rs:
+- input_line_rejects_controls_non_ascii_and_overflow_without_truncating: prevents
+  malformed or truncated serial responses from being accepted.
+- parses_uuid_to_gpt_byte_order and rejects_malformed_wrong_version_and_variant:
+  validate operator UUID syntax and on-disk byte order, not actual randomness.
+- kernel_header_validation_rejects_corruption_and_truncation: checks the
+  project's Pi 5 Image header, not kernel provenance or translation tables.
+
+20_timer_callbacks/Makefile:
+- installer: requires existing kernel and DTB inputs, validates basic headers,
+  cross-links and patches the installer binary, and creates no disk or disk-image file.
+
+20_timer_callbacks/tools/test_build_pi5_installer.py:
+- accepts_project_pi5_image_header: verifies 0x80000 load address, page flags and magic.
+- rejects_bad_kernel_header_fields: rejects branch, address, size, flags or magic corruption.
+- rejects_truncated_and_bad_dtb: rejects missing FDT data and inconsistent total size.
+- optional_SHA256_pins: rejects malformed pins and mismatched payload digests.
+  Missing: firmware, real serial startup and physical-NVMe validation.
+
+20_timer_callbacks/tests/nvme_controller_identity_tests.rs:
+- extracts_serial_and_normalizes_trailing_space_padding: reads the 20-byte
+  controller serial field and converts padding for the confirmation interface.
+- rejects_invalid_length_and_unusable_serials: refuses empty, malformed, or
+  nonprintable serials. The serial is device-reported, not authenticated.
+  Missing: physical controller validation.
+
+20_timer_callbacks/tests/integration/test_disk_image.py:
+- test_partition_headers_and_backup and test_fat32_geometry_and_boot_payloads:
+  check generated image layout and expected boot payloads.
+- test_existing_image_is_never_overwritten and
+  test_device_and_non_image_paths_are_rejected: protect existing/non-image paths.
+- test_preview_describes_actual_layout_without_creating_file,
+  test_preview_rejects_existing_invalid_and_missing_parent_paths, and
+  test_preview_rejects_mutation_options_and_create_requires_artifacts: preview
+  must not silently mutate or misrepresent the requested layout.
+- test_missing_payload_does_not_create_an_image: failure does not create a disk.
+- test_boot_update_preserves_every_root_byte: boot updates preserve the root.
+- test_disposable_journal_enable_requires_empty_reserved_space and
+  test_pending_journal_allows_boot_update_for_guest_recovery: journal markers
+  are handled without overwriting existing state.
+- test_corrupt_primary_gpt_is_rejected, test_corrupt_partition_array_is_rejected,
+  test_corrupt_superblock_is_rejected: bad input is rejected before modification.
+  Missing: use as a Pi installer or against a physical device; neither is supported.
+
+20_timer_callbacks/tests/integration/mkdir_persistence_tests.rs:
+- directory_survives_reopen_without_changing_boot_partition: guest data survives
+  a reopen without modifying boot data.
+- committed_directory_recovers_after_metadata_write_failure_and_reopen:
+  recovery persists across a host-file reopen.
+
+20_timer_callbacks/tests/integration/mkdir_qemu_tests.py: guest filesystem
+operations and simulated recovery on a disposable QEMU image. Why: checks the
+filesystem through the real QEMU shell, not just host-side helpers. Missing:
+Pi hardware, real power cuts, and real-device write guarantees.
+
+PI 5 DEVICE DISCOVERY AND NVME
+------------------------------
+20_timer_callbacks/tests/nvme_namespace_tests.rs:
+- accepts_512_byte_namespace_and_uses_full_addressable_size: supported geometry.
+- identifies_namespace_only_with_nonzero_nguid_or_eui64: write-capable session
+  refuses namespaces without either device-reported identifier.
+- rejects_truncated_and_oversized_data: exact Identify buffer length required.
+- rejects_inactive_and_inconsistent_capacity: bogus capacity is rejected.
+- selects_extended_lba_format_and_checks_bounds: selected format is bounded.
+- rejects_unsupported_sector_metadata_and_protection: unsupported namespaces
+  cannot be treated as ordinary 512-byte sectors.
+  Missing: live controller initialization, PCIe routing, DMA/cache coherency,
+  timeouts and controller shutdown on actual Pi 5 hardware.
+
+20_timer_callbacks/tests/device_tree_tests.rs:
+- finds_pi5_firmware_64_bit_dma_window: checks the BCM2712 host base/size and
+  the 64-bit prefetchable DMA range used by the official Pi 5 DTB.
+- walks_nodes_properties_and_repeats: normal property traversal.
+- checks_pi5_compatibility_only_at_root_and_rejects_bad_properties: the installer
+  rejects unrelated, malformed or duplicate root compatible properties.
+- rejects_all_truncated_prefixes and rejects_bad_header_layout_and_reservations:
+  malformed firmware data cannot be trusted as valid.
+- single_byte_mutations_never_panic and rejects_bad_tokens_order_and_names:
+  malformed input must fail safely.
+- bounds_tree_depth: nesting is limited.
+- discovers_compatible_nodes_and_respects_disabled_ancestors and
+  discovery_rejects_malformed_and_duplicate_properties_even_after_a_match:
+  discovery rejects disabled or ambiguous devices.
+- parses_generated_qemu_virt_tree: optional QEMU-generated DTB compatibility.
+  The official DTB at firmware commit 46c2fa4 was also parsed and its DMA window
+  resolved by a one-off host check. Missing: live Pi firmware DTB variants and
+  verification that firmware programmed the DMA window.
+
+CPU, INTERRUPTS, PROCESS AND MEMORY
+-----------------------------------
+20_timer_callbacks/tests/integration/cpu_boot_smoke.py: 1/2/4 CPU boot,
+topology, TSS and entry stacks, mappings, IRQ wakeups, shell and scripting.
+Why: tests real guest CPU setup across cores. Its default image and kernel ELF
+must come from the same build; the default paths use rustypi5.img and
+target/qemu-x86_64, not the default disposable launcher output. Missing: Pi 5
+hardware, general scheduling and arbitrary user programs.
+
+20_timer_callbacks/tests/integration/process_management_qemu.py: separately
+boots and tests ps, invalid PID, kill 1 and exit, and checks CPU 1 halts at
+ring 0. Why: a stopped status must correspond to user execution ending. Missing:
+asynchronous cancellation while reading or executing, other PIDs, resource
+cleanup, multiple processes, restart and scheduler; these do not yet exist.
+
+20_timer_callbacks/tests/topology_tests.rs:
+- nonzero_boot_id_and_sparse_ids_are_not_table_indices: APIC IDs aren't indices.
+- disabled_and_hotplug_only_cpus_are_not_runnable: offline CPUs stay ineligible.
+- duplicates_missing_boot_and_capacity_overflow_are_errors: invalid topology fails.
+- malformed_madt_entries_are_errors_not_partial_success: malformed MADT fails.
+- enabled_x2apic_is_explicitly_unsupported: unsupported mode fails explicitly.
+- only_online_secondaries_can_run_users: protects the reserved kernel CPU.
+  Missing: physical x86/SMT and Pi topology execution.
+
+20_timer_callbacks/tests/interrupt_tests.rs:
+- empty_queue_has_no_work: empty queue reports no item.
+- work_is_processed_in_fifo_order: accepted work is not reordered.
+- wraparound_reuses_slots_without_overwriting_work: wraparound preserves work.
+- full_queue_rejects_and_counts_without_losing_accepted_work: capacity is explicit.
+- zero_capacity_rejects_without_dividing_by_zero: degenerate capacity is safe.
+  Missing: full hardware IRQ routing, concurrent stress and timer/device IRQs.
+
+20_timer_callbacks/tests/user_range_tests.rs runs the tests in
+kernel/src/bsp/_x86/user_range.rs:
+- accepts_ranges_contained_in_one_region: valid and empty-end ranges work.
+- rejects_ranges_outside_or_crossing_the_region: region boundaries are enforced.
+- rejects_null_and_overflow_even_for_invalid_region_definitions: null and
+  arithmetic overflow do not produce a valid user range.
+  Missing: page mapping validation, concurrent memory changes, complete
+  isolation and all syscall entry paths.
+
+20_timer_callbacks/kernel/tests/04_exception_irq_sanity.rs:
+- masked_init_lock_restores_irq_state: initialization lock preserves masking.
+- local_irq_mask_works, local_irq_unmask_works, local_irq_mask_save_works:
+  hardware mask and nested save/restore semantics.
+  Missing: Pi hardware execution and full interrupt delivery under load.
+20_timer_callbacks/kernel/tests/08_memory_region_sanity.rs:
+- overlap_matches_page_intersection: overlap agrees with a page-based oracle.
+- oversized_steps_and_allocations_fail: oversized arithmetic fails safely.
+20_timer_callbacks/kernel/tests/09_boot_firmware_argument.rs:
+- boot_argument_matches_qemu_entry_register, secondary_cpus_start_on_their_own_stacks,
+  boot_stack_is_above_low_memory_and_has_a_guard: boot handoff and stack safety.
+  Missing: Pi 5 physical firmware handoff and real multicore boot.
+
+20_timer_callbacks/kernel/tests/00_console_sanity.rs: QEMU serial RX/TX and
+counters. Why: broken console I/O makes diagnostics misleading. Missing: Pi 5
+PL011 IRQ ring-buffer overflow, real UART timing and physical serial hardware.
+20_timer_callbacks/kernel/tests/02_exception_sync_page_fault.rs: deliberately
+faults and expects the synchronous handler. Missing: complete fault taxonomy.
+20_timer_callbacks/kernel/tests/03_exception_restore_sanity.rs: nested exception
+restoration; avoids losing caller state.
+20_timer_callbacks/kernel/tests/05_backtrace_sanity.rs,
+06_backtrace_invalid_frame.rs and 07_backtrace_invalid_link.rs: normal and
+invalid backtrace handling; prevent diagnostics from walking unsafe frames.
+
+TIMER AND CALLBACKS
+-------------------
+20_timer_callbacks/kernel/tests/01_timer_sanity.rs:
+- timer_is_counting: uptime advances.
+- timer_resolution_is_sufficient: timer has nonzero, required resolution.
+- spin_accuracy_check_1_second: blocking wait approximates one second.
+Why: timers and delays underpin scheduling and I/O timeouts. Missing: direct
+callback order, periodic requeue/cadence, cancellation, reentrancy, interrupt
+programming and real Pi timing. The documented Once 5 boot output is an
+output-level check, not a granular callback correctness test.
+
+NETWORK AND USER INTERFACES
+----------------------------
+20_timer_callbacks/tests/network_tests.rs:
+- default_deny_blocks_udp_and_arp_without_mutating_output: denied work does not send.
+- policy_checks_every_address_and_port_in_both_directions: policy checks both ways.
+- arp_resolution_udp_checksums_and_matching_reply: valid request/reply works.
+- arp_requests_answer_only_for_configured_gateway: restrict ARP replies.
+- arp_rejects_unsolicited_mismatched_and_changed_peer: reject unexpected peers.
+- all_truncated_replies_are_rejected_without_panics: short frames fail safely.
+- rejects_fragments_options_zero_ttl_and_invalid_lengths: unsupported IP fails.
+- rejects_bad_checksums_zero_udp_checksum_and_unsupported_protocols: corrupt or
+  unsupported traffic does not pass validation.
+- valid_checksums_do_not_bypass_flow_nonce_or_mac_checks: checksums aren't identity.
+- cancellation_revokes_reply_and_arp_resolution_allowances: canceled work expires.
+- checksum_matches_rfc1071_and_odd_byte_padding: checksum arithmetic is correct.
+- deterministic_malformed_corpus_is_bounded_and_never_transmits: malformed frames
+  cannot force unbounded work or cause transmissions.
+- service_round_trip_and_replay_are_one_shot: avoid duplicate/replayed replies.
+- service_retries_then_times_out_at_exact_deadline: retry and timeout bounds.
+- service_limits_flood_processing_to_sixteen_frames: per-call work is bounded.
+- service_surfaces_policy_link_clock_and_device_errors: errors are not hidden.
+- service_reuses_device_for_bounded_user_messages: repeated bounded requests work.
+- idle_service_drains_unsolicited_frames_with_a_strict_work_limit: idle work is bounded.
+  Missing: physical Pi networking, complete TCP/IP, authenticated peers and
+  real hostile network conditions.
+20_timer_callbacks/tests/integration/network_boot_smoke.py: QEMU network boot
+and device scenarios. 20_timer_callbacks/tests/integration/network_user_smoke.py:
+ring-3 UDP/status commands and host-only peer behavior. Why: exercise the
+integration beyond packet parsing. These are QEMU tests, not Pi network tests.
+
+20_timer_callbacks/tests/script_tests.rs:
+- variables_arithmetic_and_precedence: expressions use the expected semantics.
+- branches_loops_strings_and_comments: core language constructs work.
+- inactive_branches_do_not_evaluate_names_or_divide: inactive code has no effects.
+- errors_have_lines_and_distinct_kinds: errors identify location and type.
+- infinite_loop_and_nesting_are_bounded: runaway execution is bounded.
+- overflow_duplicate_and_unknown_names_are_rejected: invalid code fails explicitly.
+- variable_capacity_is_exact: variable storage limits are enforced.
+  Missing: process isolation, a native compiler and untrusted-code sandboxing.
+  script_boot_smoke.py and cpu_boot_smoke.py also exercise scripts in QEMU.
+
+20_timer_callbacks/ai/tests/agent_request_tests.rs:
+- append_review_and_clear: request lifecycle.
+- exact_capacity_and_rejected_append: bounded input preserves prior state.
+20_timer_callbacks/ai/tests/integration/agent_qemu_tests.py: agent command syntax,
+unavailable inference, request limits, log persistence/full handling and date
+rotation. Why: the prototype must state honestly when AI is unavailable.
+Missing: AI responses, generated code, compiler, privileged approval, protected
+logging and deployment; these capabilities are not implemented.
+20_timer_callbacks/tests/calendar_tests.rs:
+- formats_gregorian_dates: valid Gregorian dates are formatted correctly.
+- rejects_invalid_dates_and_times: invalid values cannot become timestamps.
+  Missing: trusted time and Pi 5 RTC hardware.
+
+HOST TEST AND DEVELOPER TOOLS
+-----------------------------
+common/tests/test_dispatch.py (fake subprocesses, not hardware):
+- test_boot_for_both_projects_and_argument_forwarding: arguments and boot fixtures.
+- test_console_handshake_and_buffered_order: console protocol and ordering.
+- test_regex_and_literal_backtrace_fixtures: expected backtraces match correctly.
+- test_exit_status_for_unit_and_integration: failing guest status is reported.
+- test_early_exit_and_missing_program_fail: early exit and missing QEMU fail.
+- test_required_fixture_missing_fails: missing expectations cannot silently pass.
+- test_timeouts_and_cleanup: hung subprocesses time out and are cleaned up.
+- test_literal_matching_and_sequence_are_strict: incorrect or reordered output fails.
+
+common/tests/test_miniterm.py:
+- test_terminal_forwards_bytes_and_restores_console: terminal I/O and cleanup.
+- test_serial_error_restores_console: error paths restore the terminal.
+common/tests/test_minipush.py:
+- test_request_requires_consecutive_bytes_and_forwards_output: request recognition.
+- test_request_times_out_only_after_first_byte: handshake timeout behavior.
+- test_partial_ack_empty_reads_and_partial_writes: incremental transfer works.
+- test_invalid_and_partial_timeout_ack: invalid or incomplete ACKs fail.
+- test_zero_progress_write_fails: no-progress transfers do not succeed.
+- test_main_enters_terminal_and_reports_transfer_failure: main handles both paths.
+- test_interrupted_transfer_is_not_success: interruption is not reported as success.
+  Missing: real serial hardware behavior.
+
+tests/test_devtool_tools.py:
+- test_extracts_years_only_from_copyright_lines: avoid parsing unrelated years.
+- test_check_accepts_current_year_and_rejects_missing_year: enforce year checks.
+- test_update_copyright_preserves_unrelated_content: don't alter other text.
+- test_supported_commands_include_publish_checks: expose publish checks.
+- test_subprocess_failure_is_reported: command failures are visible.
+- test_crate_detection_matches_tutorial_prefix: detect intended tutorial crates.
+- test_makefile_selection_for_jtag_and_kernel: select the appropriate build file.
+- test_diff_pair_invokes_powershell_on_windows: use the Windows diff tool.
+- test_diff_pair_preserves_bash_on_non_windows: preserve non-Windows behavior.
+- test_diff_pair_reports_missing_powershell: missing tool is an explicit failure.
+- test_devtool_keeps_its_tracked_symlink_blob_and_mode: preserve tracked symlink.
+- test_both_document_names_and_diff_contents: generate the requested diff output.
+- test_identical_directories_produce_empty_diff: identical trees have no changes.
+- test_missing_document_and_directory_fail_without_modification: missing inputs fail.
+- test_utf8_diff_and_document_are_preserved: preserve Unicode document contents.
+- test_missing_diff_does_not_change_document: missing input cannot modify output.
+- test_hook_checks_staged_content_without_writing_or_staging: check index safely.
+- test_hook_rejects_unformatted_staged_blob_without_mutating_it: reject bad format.
+- test_copyright_filter_excludes_build_script: filter the intended paths.
+- test_staged_path_parser_preserves_spaces_and_newlines: handle unusual filenames.
+- test_staged_blob_reads_index_not_worktree: inspect the content being committed.
+- test_staged_mode_parser_detects_symlinks: recognize symlinks by index mode.
+- test_hook_skips_symlink_blobs: avoid treating link targets as source files.
+  Missing: the full Docker/CI matrix and all host configurations.
+
+RUNNING THE NEW FILESYSTEM-MODEL REGRESSION
+-------------------------------------------
+From 20_timer_callbacks in Windows PowerShell, use an existing disposable fixture
+created by the launcher (the host filesystem tests overlay it in memory):
+
+  .\run-qemu.ps1 -Smp 2 -TestName process-management -PrepareOnly
+  cargo build --offline -p model-compute -p model-format
+  rustc --edition=2021 --test --cfg 'feature=\"pi5_nvme_model_probe\"' .\tests\integration\filesystem_tests.rs -L dependency=target\debug\deps --extern model_compute=target\debug\libmodel_compute.rlib --extern model_format=target\debug\libmodel_format.rlib -o .\target\filesystem-model-tests.exe
+  $env:RUSTYPI5_TEST_IMAGE = (Resolve-Path '.\target\qemu-test-process-management\rustypi5-test.img').Path
+  .\target\filesystem-model-tests.exe filesystem_model_source --nocapture
+
+Omit the final filter to run all filesystem tests compiled into that executable.
+See FILESYSTEM.md, CPU-MEMORY.md, SCRIPTING.md, SECURITY.md and the Makefile for
+other exact commands and prerequisites. Do not treat a compile check as a run.
+
+LATEST VALIDATION
+-----------------
+2026-11-29: The directly compiled device-tree test file passed (10 passed, 1
+ignored). `python -B tools/test_build_pi5_installer.py` passed (4/4), and `cargo
+test --offline -p rustypi5-installer` passed (14/14): 3 bridge, 4 input/payload,
+and 7 formatter tests. The Pi 5 kernel with
+`bsp_rpi5,pi5_nvme_filesystem_probe` cross-compiled. The official DTB from
+firmware commit 46c2fa4 parsed successfully and produced the expected 64-bit DMA
+translation. A real-source standalone installer binary was cross-linked,
+table-patched and converted; see FILESYSTEM.md for its SHA-256. These checks do
+not substitute for Pi hardware boot, NVMe DMA, write/flush durability or installed
+system boot tests. No disk image or physical SSD was touched.
+
+2026-11-27: `cargo test --offline -p model-compute` passed (18/18 tests),
+including RMS normalization, softmax and scaled attention. `cargo check --offline
+-p model-compute --target aarch64-unknown-none-softfloat` passed. The Pi 5
+`pi5_nvme_model_probe` release kernel built. The filesystem-model adapter host
+suite passed 35/35 tests. No physical Pi 5, NVMe SSD, actual GGUF model, or Pi
+floating-point execution was tested. Visual Studio workspace build reported no
+solution to build.
