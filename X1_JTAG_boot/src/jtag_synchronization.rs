@@ -74,9 +74,7 @@ impl<T> NullLock<T> {
 // OS Interface Code
 //------------------------------------------------------------------------------
 
-// SAFETY: `NullLock` is only sound when all accesses are serialized by the kernel's documented
-// single-core, interrupts-disabled execution invariant. `T: Send` permits moving the wrapped data.
-unsafe impl<T> interface::Mutex for NullLock<T> {
+impl<T> interface::Mutex for NullLock<T> {
     type Data = T;
 
     fn lock<'a, R>(&'a self, f: impl FnOnce(&'a mut Self::Data) -> R) -> R {
