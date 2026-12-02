@@ -166,7 +166,7 @@ impl<'a> DeviceTree<'a> {
         if data.len() < HEADER_SIZE { return Err(Error::InvalidBounds); }
         if u32_at(data, 0)? != 0xd00d_feed { return Err(Error::InvalidMagic); }
         let total = u32_at(data, 4)? as usize;
-        if total < HEADER_SIZE || total > MAX_SIZE || total > data.len() { return Err(Error::InvalidBounds); }
+        if !(HEADER_SIZE..=MAX_SIZE).contains(&total) || total > data.len() { return Err(Error::InvalidBounds); }
         let struct_start = u32_at(data, 8)? as usize;
         let strings_start = u32_at(data, 12)? as usize;
         let reserve_start = u32_at(data, 16)? as usize;
@@ -410,6 +410,7 @@ impl<'a> Events<'a> {
     }
 
     /// Return the next node/property event, or `None` after the end token.
+    #[allow(clippy::should_implement_trait)] // Fallible traversal returns Result<Option<_>, _>.
     pub fn next(&mut self) -> Result<Option<Event<'a>>, Error> {
         if self.finished { return Ok(None); }
         loop {

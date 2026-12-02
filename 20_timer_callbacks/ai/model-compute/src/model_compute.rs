@@ -38,13 +38,11 @@ fn abs_f32(value: f32) -> f32 {
 }
 
 fn exp_nonpositive(value: f32) -> f32 {
-    const LN_2: f32 = 0.69314718056;
-    const INV_LN_2: f32 = 1.44269504089;
     if value < -103.972084 { return 0.0; }
-    let scaled = value * INV_LN_2;
+    let scaled = value * core::f32::consts::LOG2_E;
     let exponent = (scaled - 0.5) as i32;
     if exponent < -149 { return 0.0; }
-    let remainder = value - exponent as f32 * LN_2;
+    let remainder = value - exponent as f32 * core::f32::consts::LN_2;
     let polynomial = 1.0 + remainder * (1.0 + remainder * (0.5 + remainder * (1.0 / 6.0
         + remainder * (1.0 / 24.0 + remainder * (1.0 / 120.0
         + remainder * (1.0 / 720.0 + remainder / 5040.0))))));
@@ -287,6 +285,9 @@ pub trait ModelSource {
 
     /// Length of the model file in bytes.
     fn len(&self) -> u64;
+
+    /// Return whether the model source contains no bytes.
+    fn is_empty(&self) -> bool { self.len() == 0 }
 
     /// Read exactly `out.len()` bytes beginning at an absolute file offset.
     fn read_exact_at(&mut self, offset: u64, out: &mut [u8]) -> Result<(), Self::Error>;

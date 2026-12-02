@@ -38,6 +38,15 @@ impl ModelSource for Model<'_> {
     }
 }
 
+#[test]
+fn source_empty_matches_length() {
+    let mut model = Model { bytes: &[], reads: 0, fail_at: None };
+    assert!(model.is_empty());
+    model.bytes = b"x";
+    assert!(!model.is_empty());
+    assert_eq!(model.reads, 0);
+}
+
 fn file(kind: u32, rows: &[u8]) -> Vec<u8> {
     let mut bytes = b"GGUF".to_vec();
     bytes.extend(3u32.to_le_bytes());
