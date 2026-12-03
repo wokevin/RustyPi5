@@ -4,25 +4,28 @@ on:
     push:
         branches:
             - master
-        paths-ignore:
-            - "doc/**"
-            - "docker/**"
     pull_request:
         branches:
             - master
-        paths-ignore:
-            - "doc/**"
-            - "docker/**"
     schedule:
         - cron: "0 5 * * *"
+    workflow_dispatch:
 
 jobs:
     build:
         name: Run integration tests
         runs-on: ubuntu-22.04
 
+        env:
+            PYTHONDONTWRITEBYTECODE: "1"
+            QEMU_PSCI: "1"
         steps:
             - uses: actions/checkout@v3
+            - name: Install QEMU
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y qemu-system-arm
+                  qemu-system-aarch64 --version
             - name: Install Rust tooling
               run: |
                   rustup toolchain install stable --profile minimal
@@ -32,3 +35,32 @@ jobs:
             - name: Run
               run: |
                   python3 utils/devtool.py test_integration
+
+    portable:
+        name: Portable integration (${{ matrix.os }})
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-22.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: "3.11"
+            - name: Run portable integration suite
+              run: python -B 20_timer_callbacks/tools/run_test_suite.py integration
+
+    required:
+        name: Integration required
+        if: ${{ always() }}
+        needs: [build, portable]
+        runs-on: ubuntu-22.04
+        steps:
+            - name: Require all integration jobs to pass
+              env:
+                  ARM_RESULT: ${{ needs.build.result }}
+                  PORTABLE_RESULT: ${{ needs.portable.result }}
+              run: |
+                  test "$ARM_RESULT" = success
+                  test "$PORTABLE_RESULT" = success

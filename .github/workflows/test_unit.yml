@@ -21,8 +21,16 @@ jobs:
         name: Run boot and unit tests
         runs-on: ubuntu-22.04
 
+        env:
+            PYTHONDONTWRITEBYTECODE: "1"
+            QEMU_PSCI: "1"
         steps:
             - uses: actions/checkout@v3
+            - name: Install QEMU
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y qemu-system-arm
+                  qemu-system-aarch64 --version
             - name: Install Rust tooling
               run: |
                   rustup toolchain install stable --profile minimal
@@ -33,7 +41,26 @@ jobs:
               run: |
                   python3 -B -m unittest discover -s common/tests -p 'test_*.py' -v
                   python3 -B -m unittest discover -s tests -p 'test_devtool_tools.py' -v
-            - name: Run
-              run: |
-                  python3 utils/devtool.py test_boot
-                  python3 utils/devtool.py test_unit
+            - name: Run boot test
+              id: boot
+              run: python3 utils/devtool.py test_boot
+            - name: Run ARM unit tests
+              if: ${{ !cancelled() && (success() || steps.boot.outcome == 'failure') }}
+              run: python3 utils/devtool.py test_unit
+
+    portable:
+        name: Portable unit (${{ matrix.os }})
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-22.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: "3.11"
+            - name: Install Python dependencies
+              run: python -m pip install -r requirements.txt
+            - name: Run portable unit suite
+              run: python -B 20_timer_callbacks/tools/run_test_suite.py unit

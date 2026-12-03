@@ -34,6 +34,11 @@ on integration failures, configure the GitHub branch protection or ruleset for
 master to require the `Integration required` status check and require pull
 requests. Direct pushes and administrators may bypass rules unless configured
 otherwise. Local commits are not blocked by these workflows.
+The ARM integration and boot/unit jobs install `qemu-system-arm` and verify
+`qemu-system-aarch64` before running their tests. The ARM boot and unit steps
+run separately so a boot failure does not hide the unit test results; the boot
+failure still fails the job. The aggregate integration check requires both the
+ARM job and every portable integration matrix entry to succeed.
 
 MODEL FILE ACCESS AND COMPUTATION
 ---------------------------------
