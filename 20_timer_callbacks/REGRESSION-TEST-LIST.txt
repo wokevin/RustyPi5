@@ -46,8 +46,8 @@ MODEL FILE ACCESS AND COMPUTATION
 pi5_nvme_model_probe:
 - filesystem_model_source_inspects_and_computes_from_disk: reads a synthetic
   GGUF through the filesystem, parses metadata and tensor descriptors, computes
-  two quantized rows, rejects reads beyond EOF/overflow and confirms sequential
-  position after a rejected read. Why: the reader/compute adapter must agree on
+  two quantized rows and reads an embedding, rejects reads beyond EOF/overflow and
+  confirms sequential position after a rejected read. Why: the adapter must agree on
   offsets and expose malformed source failures.
 - filesystem_model_source_rejects_unauthorized_paths_and_reports_io: rejects a
   private file for another identity and a directory, and propagates a disk read
@@ -110,6 +110,12 @@ pi5_nvme_model_probe:
   Missing: masks, multiple heads, causal attention and device performance.
 
 20_timer_callbacks/ai/model-compute/tests/gguf_streamed_matvec_tests.rs:
+- embedding_reads_only_selected_quantized_row: selected token rows decode Q4_0
+  and Q8_0 values with one source read.
+- embedding_errors_leave_output_unchanged: invalid tokens, scratch, source errors,
+  non-finite scales and truncated tensor extents are rejected without output changes.
+- embedding_validates_all_blocks_before_output: multi-block rows decode correctly;
+  a later invalid scale leaves the entire output unchanged.
 - inspected_gguf_matrices_are_read_one_row_at_a_time: reader-to-compute offsets
   for Q4_0 and Q8_0 and bounded row buffering.
 - preflight_rejects_bad_descriptors_without_reading_or_writing: unsupported

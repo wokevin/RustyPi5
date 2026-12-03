@@ -112,7 +112,11 @@ random-access source, using a caller-supplied row buffer. It checks the selected
 matrix's shape and file extent, but does not validate tensor overlap, model
 integrity or architecture. An I/O error or invalid scale may leave earlier output
 rows written; callers must discard partial results. The source must keep its
-length and contents stable throughout the operation.
+length and contents stable throughout the operation. `read_token_embedding`
+selects one token's Q4_0 or Q8_0 row, checks the complete tensor extent, and
+decodes it into a caller-provided vector using one row of scratch space. It
+leaves the output unchanged on error. The caller must supply a compatible
+embedding tensor and token ID; this operation does not tokenize text.
 
 These primitives have no allocator or operating-system dependency. An experimental
 filesystem adapter implements both the metadata reader and random-access tensor

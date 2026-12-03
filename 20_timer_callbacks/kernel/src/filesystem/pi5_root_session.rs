@@ -283,6 +283,9 @@ impl<'a, D: RootDevice> RootSession<'a, D> {
                 fs.cat(disk, inode, USER, &mut emit)
             }
             b"mkdir" | b"mkfile" => {
+                if args.contains(&b' ') {
+                    return Err("Shell paths cannot contain spaces");
+                }
                 let changes = if command == b"mkdir" {
                     mkdir_test::prepare(fs, disk, *cwd, args, USER)?
                 } else {

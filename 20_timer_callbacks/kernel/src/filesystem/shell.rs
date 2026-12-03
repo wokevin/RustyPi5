@@ -214,6 +214,9 @@ pub fn execute(operation: u64, path: &[u8]) -> usize {
                         "Usage: mkfile <path>"
                     });
                 }
+                if path.contains(&b' ') {
+                    return Err("Shell paths cannot contain spaces");
+                }
                 disk.check_writable(fs.start)?;
                 let changes = if operation == SYS_MKDIR {
                     super::mkdir_test::prepare(fs, disk, *cwd, path, USER)?

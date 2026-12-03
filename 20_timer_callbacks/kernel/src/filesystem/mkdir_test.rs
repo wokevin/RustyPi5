@@ -43,7 +43,7 @@ fn prepare_entry(
     user: Identity,
     directory: bool,
 ) -> Result<[Change; 3], &'static str> {
-    if path.is_empty() || path.len() > 127 || !path.iter().all(|b| (b'!'..=b'~').contains(b)) {
+    if path.is_empty() || path.len() > 127 || !path.iter().all(|b| (b' '..=b'~').contains(b)) {
         return Err(if directory {
             "Invalid directory path"
         } else {

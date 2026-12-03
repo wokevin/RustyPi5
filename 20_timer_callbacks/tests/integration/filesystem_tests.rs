@@ -170,7 +170,7 @@ fn mkdir_transaction_creates_a_directory_visible_after_remount() {
 fn mkfile_creates_private_empty_file_and_refuses_invalid_requests() {
     let mut disk = Disk::open();
     let fs = Filesystem::mount(&mut disk).unwrap();
-    for path in [b"/system/new".as_slice(), b"/new", b"/home/usera/welcome.txt", b"/home/usera/new/", b"/home/usera/bad name"] {
+    for path in [b"/system/new".as_slice(), b"/new", b"/home/usera/welcome.txt", b"/home/usera/new/", b"/home/usera/bad\x01name"] {
         assert!(filesystem::mkdir_test::prepare_file(&fs, &mut disk, 0, path, USER).is_err());
     }
     assert!(disk.overlay.is_empty());
@@ -299,7 +299,7 @@ fn mkdir_replays_committed_transaction_after_metadata_write_failure() {
 fn mkdir_rejects_denied_duplicate_and_invalid_requests_without_writes() {
     let mut disk = Disk::open();
     let fs = Filesystem::mount(&mut disk).unwrap();
-    for path in [b"/system/new".as_slice(), b"/new", b"/home/usera/programs", b"/home/usera/..", b"/", b"/home/usera/bad name"] {
+    for path in [b"/system/new".as_slice(), b"/new", b"/home/usera/programs", b"/home/usera/..", b"/", b"/home/usera/bad\x01name"] {
         assert!(filesystem::mkdir_test::prepare(&fs, &mut disk, 0, path, USER).is_err());
     }
     assert!(disk.overlay.is_empty());
@@ -839,7 +839,7 @@ fn disk_failures_are_reported_not_treated_as_empty_files() {
 #[test]
 fn filesystem_model_source_inspects_and_computes_from_disk() {
     use filesystem::model_source::FileModelSource;
-    use model_compute::{matvec_tensor, ModelSource};
+    use model_compute::{matvec_tensor, read_token_embedding, ModelSource};
     use model_format::{inspect, inspect_tensors, Source, Tensor};
 
     let mut model = b"GGUF".to_vec();
@@ -879,6 +879,9 @@ fn filesystem_model_source_inspects_and_computes_from_disk() {
     let mut scratch = [0u8; 18];
     matvec_tensor(&mut source, data_offset, &tensor, &[1.0; 32], &mut result, &mut scratch).unwrap();
     assert_eq!(result, [32.0, -32.0]);
+    let mut embedding = [0.0; 32];
+    read_token_embedding(&mut source, data_offset, &tensor, 1, &mut embedding, &mut scratch).unwrap();
+    assert_eq!(embedding, [-1.0; 32]);
     assert_eq!(source.read_exact(&mut [0u8; 37]), Err("Model read past end of file"));
     let mut first = [0u8; 2];
     source.read_exact(&mut first).unwrap();

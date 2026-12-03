@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use model_compute::{matvec_tensor, ModelSource, TensorError};
+use model_compute::{matvec_tensor, read_token_embedding, ModelSource, TensorError};
 use model_format::{inspect, inspect_tensors, Source, Tensor};
 
 struct Sequential<'a>(&'a [u8]);
@@ -126,6 +126,174 @@ fn inspected_gguf_matrices_are_read_one_row_at_a_time() {
         assert_eq!(output, expected);
         assert_eq!(source.reads, 2);
     }
+}
+
+#[test]
+fn embedding_reads_only_selected_quantized_row() {
+    for (kind, block, first, second) in [(2, 18, 0x9a, 0x76), (8, 34, 3, 0xfe)] {
+        let mut rows = vec![0; block * 2];
+        rows[..2].copy_from_slice(&0x3c00u16.to_le_bytes());
+        rows[2..block].fill(first);
+        rows[block..block + 2].copy_from_slice(&0x4000u16.to_le_bytes());
+        rows[block + 2..].fill(second);
+        let bytes = file(kind, &rows);
+        let (data_offset, _, offset) = descriptor(&bytes);
+        let tensor = Tensor {
+            name: "token_embd.weight",
+            dimensions: &[32, 2],
+            kind,
+            offset,
+        };
+        let mut source = Model {
+            bytes: &bytes,
+            reads: 0,
+            fail_at: None,
+        };
+        let mut output = [0.0; 32];
+        let mut scratch = vec![0; block];
+        read_token_embedding(
+            &mut source,
+            data_offset,
+            &tensor,
+            1,
+            &mut output,
+            &mut scratch,
+        )
+        .unwrap();
+        if kind == 2 {
+            assert_eq!(&output[..16], &[-4.0; 16]);
+            assert_eq!(&output[16..], &[-2.0; 16]);
+        } else {
+            assert_eq!(output, [-4.0; 32]);
+        }
+        assert_eq!(source.reads, 1);
+    }
+}
+
+#[test]
+fn embedding_errors_leave_output_unchanged() {
+    let mut rows = vec![0; 36];
+    rows[..2].copy_from_slice(&0x3c00u16.to_le_bytes());
+    rows[18..20].copy_from_slice(&0x7c00u16.to_le_bytes());
+    let bytes = file(2, &rows);
+    let (data_offset, _, offset) = descriptor(&bytes);
+    let tensor = Tensor {
+        name: "token_embd.weight",
+        dimensions: &[32, 2],
+        kind: 2,
+        offset,
+    };
+    let mut source = Model {
+        bytes: &bytes,
+        reads: 0,
+        fail_at: None,
+    };
+    let mut output = [42.0; 32];
+    let mut scratch = [0; 18];
+    assert_eq!(
+        read_token_embedding(
+            &mut source,
+            data_offset,
+            &tensor,
+            2,
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::TokenOutOfBounds)
+    );
+    assert_eq!(
+        read_token_embedding(
+            &mut source,
+            data_offset,
+            &tensor,
+            0,
+            &mut output,
+            &mut scratch[..17]
+        ),
+        Err(TensorError::ScratchTooSmall)
+    );
+    assert_eq!(source.reads, 0);
+    source.fail_at = Some(1);
+    assert_eq!(
+        read_token_embedding(
+            &mut source,
+            data_offset,
+            &tensor,
+            0,
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::Source("read failure"))
+    );
+    source.fail_at = None;
+    assert_eq!(
+        read_token_embedding(
+            &mut source,
+            data_offset,
+            &tensor,
+            1,
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::NonFiniteInput)
+    );
+    assert_eq!(output, [42.0; 32]);
+    let short = Model {
+        bytes: &bytes[..bytes.len() - 1],
+        reads: 0,
+        fail_at: None,
+    };
+    source = short;
+    assert_eq!(
+        read_token_embedding(
+            &mut source,
+            data_offset,
+            &tensor,
+            0,
+            &mut output,
+            &mut scratch
+        ),
+        Err(TensorError::TensorOutOfBounds)
+    );
+    assert_eq!(source.reads, 0);
+    assert_eq!(output, [42.0; 32]);
+}
+
+#[test]
+fn embedding_validates_all_blocks_before_output() {
+    let mut bytes = [0u8; 36];
+    bytes[..2].copy_from_slice(&0x3c00u16.to_le_bytes());
+    bytes[2..18].fill(0x99);
+    bytes[18..20].copy_from_slice(&0x4000u16.to_le_bytes());
+    bytes[20..].fill(0x77);
+    let tensor = Tensor {
+        name: "token_embd.weight",
+        dimensions: &[64, 1],
+        kind: 2,
+        offset: 0,
+    };
+    let mut output = [42.0; 64];
+    let mut scratch = [0; 36];
+    let mut source = Model {
+        bytes: &bytes,
+        reads: 0,
+        fail_at: None,
+    };
+    read_token_embedding(&mut source, 0, &tensor, 0, &mut output, &mut scratch).unwrap();
+    assert_eq!(&output[..32], &[1.0; 32]);
+    assert_eq!(&output[32..], &[-2.0; 32]);
+    bytes[18..20].copy_from_slice(&0x7c00u16.to_le_bytes());
+    let mut source = Model {
+        bytes: &bytes,
+        reads: 0,
+        fail_at: None,
+    };
+    output.fill(42.0);
+    assert_eq!(
+        read_token_embedding(&mut source, 0, &tensor, 0, &mut output, &mut scratch),
+        Err(TensorError::NonFiniteInput)
+    );
+    assert_eq!(output, [42.0; 64]);
 }
 
 #[test]

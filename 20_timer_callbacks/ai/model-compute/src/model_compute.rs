@@ -364,8 +364,10 @@ pub trait ModelSource {
 pub enum TensorError<E> {
     /// The descriptor's GGML type is not Q4_0 or Q8_0.
     UnsupportedType(u32),
-    /// The descriptor must be a two-dimensional matrix matching input and output.
+    /// The descriptor must be a two-dimensional matrix matching the operation.
     InvalidDimensions,
+    /// The requested token is outside the embedding matrix.
+    TokenOutOfBounds,
     /// A file position or matrix size cannot be represented.
     SizeOverflow,
     /// The complete tensor is not present within the reported source length.
@@ -378,6 +380,45 @@ pub enum TensorError<E> {
     NonFiniteResult,
     /// Reading a tensor row failed.
     Source(E),
+}
+
+fn quantized_tensor_layout<E>(
+    tensor: &model_format::Tensor<'_>,
+    data_offset: u64,
+    source_len: u64,
+    width: usize,
+    rows: Option<u64>,
+) -> Result<(WeightFormat, usize, u64), TensorError<E>> {
+    let (format, block_bytes) = match tensor.kind {
+        2 => (WeightFormat::Q4_0, 18usize),
+        8 => (WeightFormat::Q8_0, 34usize),
+        kind => return Err(TensorError::UnsupportedType(kind)),
+    };
+    if tensor.dimensions.len() != 2
+        || width == 0
+        || width % BLOCK_ELEMENTS != 0
+        || tensor.dimensions[0] != width as u64
+        || tensor.dimensions[1] == 0
+        || rows.map_or(false, |expected| tensor.dimensions[1] != expected)
+    {
+        return Err(TensorError::InvalidDimensions);
+    }
+    let row_bytes = (width / BLOCK_ELEMENTS)
+        .checked_mul(block_bytes)
+        .ok_or(TensorError::SizeOverflow)?;
+    let tensor_bytes = (row_bytes as u64)
+        .checked_mul(tensor.dimensions[1])
+        .ok_or(TensorError::SizeOverflow)?;
+    let start = data_offset
+        .checked_add(tensor.offset)
+        .ok_or(TensorError::SizeOverflow)?;
+    let end = start
+        .checked_add(tensor_bytes)
+        .ok_or(TensorError::SizeOverflow)?;
+    if end > source_len {
+        return Err(TensorError::TensorOutOfBounds);
+    }
+    Ok((format, row_bytes, start))
 }
 
 /// Compute one GGUF Q4_0 or Q8_0 matrix-vector product by streaming rows.
@@ -400,35 +441,13 @@ pub fn matvec_tensor<S: ModelSource>(
     output: &mut [f32],
     scratch: &mut [u8],
 ) -> Result<(), TensorError<S::Error>> {
-    let (format, block_bytes) = match tensor.kind {
-        2 => (WeightFormat::Q4_0, 18usize),
-        8 => (WeightFormat::Q8_0, 34usize),
-        kind => return Err(TensorError::UnsupportedType(kind)),
-    };
-    if tensor.dimensions.len() != 2
-        || input.is_empty()
-        || input.len() % BLOCK_ELEMENTS != 0
-        || output.is_empty()
-        || tensor.dimensions[0] != input.len() as u64
-        || tensor.dimensions[1] != output.len() as u64
-    {
-        return Err(TensorError::InvalidDimensions);
-    }
-    let row_bytes = (input.len() / BLOCK_ELEMENTS)
-        .checked_mul(block_bytes)
-        .ok_or(TensorError::SizeOverflow)?;
-    let tensor_bytes = (row_bytes as u64)
-        .checked_mul(output.len() as u64)
-        .ok_or(TensorError::SizeOverflow)?;
-    let start = data_offset
-        .checked_add(tensor.offset)
-        .ok_or(TensorError::SizeOverflow)?;
-    let end = start
-        .checked_add(tensor_bytes)
-        .ok_or(TensorError::SizeOverflow)?;
-    if end > source.len() {
-        return Err(TensorError::TensorOutOfBounds);
-    }
+    let (format, row_bytes, start) = quantized_tensor_layout(
+        tensor,
+        data_offset,
+        source.len(),
+        input.len(),
+        Some(output.len() as u64),
+    )?;
     if scratch.len() < row_bytes {
         return Err(TensorError::ScratchTooSmall);
     }
@@ -448,6 +467,66 @@ pub fn matvec_tensor<S: ModelSource>(
             Err(Error::SizeOverflow) => return Err(TensorError::SizeOverflow),
             Err(Error::InvalidDimensions) | Err(Error::InvalidWeightsLength) => {
                 return Err(TensorError::InvalidDimensions);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Read one token embedding from a GGUF Q4_0 or Q8_0 matrix.
+///
+/// The tensor and data offset must come from the same stable GGUF source. The
+/// dimensions are embedding width by vocabulary size; `token` selects a row.
+/// Scratch holds one quantized row. The complete tensor extent is validated,
+/// but other tensors, architecture compatibility, and model integrity are not.
+/// On any error, `output` is unchanged; scratch may have been modified by a read.
+pub fn read_token_embedding<S: ModelSource>(
+    source: &mut S,
+    data_offset: u64,
+    tensor: &model_format::Tensor<'_>,
+    token: u64,
+    output: &mut [f32],
+    scratch: &mut [u8],
+) -> Result<(), TensorError<S::Error>> {
+    let (format, row_bytes, start) =
+        quantized_tensor_layout(tensor, data_offset, source.len(), output.len(), None)?;
+    if token >= tensor.dimensions[1] {
+        return Err(TensorError::TokenOutOfBounds);
+    }
+    if scratch.len() < row_bytes {
+        return Err(TensorError::ScratchTooSmall);
+    }
+    let row = &mut scratch[..row_bytes];
+    source
+        .read_exact_at(start + token * row_bytes as u64, row)
+        .map_err(TensorError::Source)?;
+    let block_bytes = match format {
+        WeightFormat::Q4_0 => 18,
+        WeightFormat::Q8_0 => 34,
+    };
+    for block in row.chunks_exact(block_bytes) {
+        let scale = half_to_f32(u16::from_le_bytes([block[0], block[1]]));
+        if !scale.is_finite() {
+            return Err(TensorError::NonFiniteInput);
+        }
+    }
+    for (block, values) in row
+        .chunks_exact(block_bytes)
+        .zip(output.chunks_exact_mut(BLOCK_ELEMENTS))
+    {
+        let scale = half_to_f32(u16::from_le_bytes([block[0], block[1]]));
+        match format {
+            WeightFormat::Q4_0 => {
+                for i in 0..16 {
+                    let packed = block[2 + i];
+                    values[i] = scale * ((packed & 15) as i32 - 8) as f32;
+                    values[i + 16] = scale * ((packed >> 4) as i32 - 8) as f32;
+                }
+            }
+            WeightFormat::Q8_0 => {
+                for i in 0..BLOCK_ELEMENTS {
+                    values[i] = scale * (block[2 + i] as i8) as f32;
+                }
             }
         }
     }

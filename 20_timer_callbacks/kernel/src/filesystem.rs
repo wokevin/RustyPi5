@@ -242,7 +242,7 @@ impl Filesystem {
                     || !node
                         .name()
                         .iter()
-                        .all(|byte| (b'!'..=b'~').contains(byte) && *byte != b'/')
+                        .all(|byte| (b' '..=b'~').contains(byte) && *byte != b'/')
                 {
                     return Err("Invalid directory entry");
                 }
