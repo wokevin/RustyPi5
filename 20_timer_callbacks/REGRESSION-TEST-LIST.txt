@@ -430,9 +430,9 @@ Why: timers and delays underpin scheduling and I/O timeouts. Missing: direct
 callback order, periodic requeue/cadence, cancellation, reentrancy, interrupt
 programming and real Pi timing. The documented Once 5 boot output is an
 output-level check, not a granular callback correctness test.
-KNOWN FAILURE (2026-12-02): QEMU Pi 3 boot panics during DWC2 USB core soft
-reset before reaching Once 5. The root cause is not yet confirmed; the boot test
-remains enabled. See kernel/tests/kernel_boot_test_string.py.
+RESOLVED (2026-12-05): QEMU Pi 3 DWC2 reset used a register block shifted four
+bytes early, mapping GRSTCTL to GUSBCFG. The offsets are corrected and covered
+by a layout test. See kernel/tests/kernel_boot_test_string.py.
 
 NETWORK AND USER INTERFACES
 ----------------------------
@@ -568,12 +568,18 @@ other exact commands and prerequisites. Do not treat a compile check as a run.
 
 LATEST VALIDATION
 -----------------
+2026-12-05: Corrected the DWC2 register offsets (GRSTCTL was mapped to
+GUSBCFG) and added a register-layout test. The test binary compiled, and the
+QEMU Pi 3 boot-output fixture passed after raising its wait timeout to 7 seconds
+for Once 5. The same boot log reports a separate SMP locking self-check failure
+(100,000 increments instead of 400,000), which remains unresolved.
+
 2026-12-02: Portable unit, integration and regression suites passed on Windows.
 The strict Pi 3 kernel and all ARM test binaries compiled; the library test
 binary and all 10 integration binaries passed in QEMU using generated symbols.
 The normal QEMU Pi 3 boot test failed at DWC2 USB reset before reaching Once 5;
-the test fixture contains a KNOWN FAILURE comment and is not skipped. GitHub
-Actions and the Linux matrix have not yet been run with these changes.
+that failure was resolved on 2026-12-05 by correcting the register offsets.
+GitHub Actions and the Linux matrix have not yet been run with these changes.
 
 2026-11-29: The directly compiled device-tree test file passed (10 passed, 1
 ignored). `python -B tools/test_build_pi5_installer.py` passed (4/4), and `cargo

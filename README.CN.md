@@ -39,12 +39,15 @@ python -B tools\run_test_suite.py regression
 
 RustyPi5 直接 fork 自 [Rust Embedded 的 Raspberry Pi OS 教程仓库](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials)。该教程系列记载的更早起点是 Zoltan Baldaszti 的 [RPi3 裸机 C 教程](https://github.com/bztsrc/raspi3-tutorial)；原教程作者和致谢仍见下方保留的历史译文。
 
-- `20_timer_callbacks`：当前 RustyPi5 演示、内核、AI crate、主机工具和详细文档。
-- 编号教程目录及 `X1_JTAG_boot`：保留的上游教程内容和示例。
+- `20_timer_callbacks`：本仓库唯一带编号的顶层目录，包含当前 RustyPi5 演示、内核、AI crate、主机工具和详细文档。
+- `X1_JTAG_boot`：单独保留的上游 JTAG 教程附加示例。
 
 ## 原教程中文译文存档
 
 以下内容保留原 Raspberry Pi 教程 README 的中文翻译，用于查阅历史教程；其中的目标平台和教程说明不代表当前 RustyPi5 状态。
+
+<details>
+<summary>展开查看保留的原教程译文</summary>
 
 [![RPi 3 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml) [![RPi 4 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml) [![Unit tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml) [![Integration tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml) ![](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)
 
@@ -169,3 +172,5 @@ at your option.
 ### 贡献
 
 除非您明确声明，否则有意提交给您的任何贡献（包括 Apache-2.0 许可中定义的）均应按上述双重许可，且无任何附加条款或条件。
+
+</details>

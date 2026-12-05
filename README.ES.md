@@ -39,12 +39,15 @@ El dispatcher de pruebas del host funciona en Windows y Linux. Consulta la docum
 
 RustyPi5 deriva directamente del fork de [Rust Embedded: tutoriales de sistemas operativos para Raspberry Pi](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials). Esa serie reconoce como antecedente los [tutoriales bare-metal para RPi3 en C de Zoltan Baldaszti](https://github.com/bztsrc/raspi3-tutorial); los créditos del proyecto original se conservan en el archivo histórico que aparece más abajo.
 
-- `20_timer_callbacks`: demostración activa de RustyPi5, kernel, crates de IA, herramientas y documentación detallada.
-- Los directorios numerados de tutoriales y `X1_JTAG_boot`: material y ejemplos heredados del proyecto de origen.
+- `20_timer_callbacks`: único directorio de nivel superior con número; contiene la demostración actual de RustyPi5, el kernel, los crates de IA, las herramientas y la documentación detallada.
+- `X1_JTAG_boot`: ejemplo adicional heredado de los tutoriales de origen, conservado por separado.
 
 ## Archivo: traducción de los tutoriales originales
 
 El contenido siguiente conserva la traducción del README de los tutoriales originales de Raspberry Pi. Sus referencias de plataformas y tutoriales son históricas y no describen el estado actual de RustyPi5.
+
+<details>
+<summary>Mostrar la traducción conservada de los tutoriales originales</summary>
 
 [![RPi 3 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml) [![RPi 4 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml) [![Unit tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml) [![Integration tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml) ![](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)
 
@@ -215,3 +218,5 @@ Este proyecto está licenciado por cualquiera de las siguientes licencias como a
 A menos de que lo menciones, cualquier contribución enviada por ti para su inclusión en este trabajo,
 tal como se define en la licencia Apache-2.0, deberá tener doble licencia como se muestra en la parte superior, sin ningún
 cambio de términos o condiciones.
+
+</details>

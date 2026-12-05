@@ -20,9 +20,8 @@
 //!
 //! # TODO_VERIFY
 //!
-//! Register offsets below are transcribed from the DWC2 databook's default "Global CSR Map" and
-//! "Host Mode CSR Map" and have **not** been validated against real hardware or QEMU raspi3b
-//! yet. Verify against the databook (or Linux `dwc2/hw.h`) before relying on this driver.
+//! The global register offsets below follow Linux `drivers/usb/dwc2/hw.h` and are covered by a
+//! layout test. They have not yet been validated against real hardware or QEMU raspi3b.
 
 use crate::{
     bsp::device_driver::common::MMIODerefWrapper,
@@ -113,12 +112,13 @@ register_structs! {
     #[allow(non_snake_case)]
     RegisterBlock {
         (0x000 => _reserved1),
-        (0x008 => GUSBCFG: ReadWrite<u32, GUSBCFG::Register>),
-        (0x00C => GRSTCTL: ReadWrite<u32, GRSTCTL::Register>),
-        (0x010 => GINTSTS: ReadWrite<u32, GINTSTS::Register>),
-        (0x014 => GINTMSK: ReadWrite<u32, GINTMSK::Register>),
-        (0x018 => _reserved2),
-        (0x400 => _reserved3),
+        (0x008 => _reserved2),
+        (0x00C => GUSBCFG: ReadWrite<u32, GUSBCFG::Register>),
+        (0x010 => GRSTCTL: ReadWrite<u32, GRSTCTL::Register>),
+        (0x014 => GINTSTS: ReadWrite<u32, GINTSTS::Register>),
+        (0x018 => GINTMSK: ReadWrite<u32, GINTMSK::Register>),
+        (0x01C => _reserved3),
+        (0x400 => _reserved4),
         (0x440 => HPRT: ReadWrite<u32, HPRT::Register>),
         (0x444 => @END),
     }
@@ -177,10 +177,10 @@ impl Dwc2UsbInner {
     fn core_soft_reset(&mut self) -> Result<(), &'static str> {
         const MAX_POLL_ATTEMPTS: usize = 100_000;
 
-        for _ in 0..MAX_POLL_ATTEMPTS {
-            if self.registers.GRSTCTL.is_set(GRSTCTL::AHBIDLE) {
-                break;
-            }
+        let ahb_idle =
+            (0..MAX_POLL_ATTEMPTS).any(|_| self.registers.GRSTCTL.is_set(GRSTCTL::AHBIDLE));
+        if !ahb_idle {
+            return Err("DWC2 AHB master did not become idle");
         }
 
         self.registers.GRSTCTL.modify(GRSTCTL::CSFTRST::SET);
@@ -319,5 +319,41 @@ impl generic_exception::asynchronous::interface::IRQHandler for Dwc2Usb {
     fn handle(&self) -> Result<(), &'static str> {
         self.inner.lock(|inner| inner.handle_irq());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RegisterBlock;
+    use test_macros::kernel_test;
+
+    fn field_offset<T, F>(base: *const T, field: *const F) -> usize {
+        field as usize - base as usize
+    }
+
+    #[kernel_test]
+    fn register_offsets_match_dwc2_layout() {
+        let register_block = core::mem::MaybeUninit::<RegisterBlock>::uninit();
+        let base = register_block.as_ptr();
+
+        unsafe {
+            assert_eq!(
+                field_offset(base, core::ptr::addr_of!((*base).GUSBCFG)),
+                0x00C
+            );
+            assert_eq!(
+                field_offset(base, core::ptr::addr_of!((*base).GRSTCTL)),
+                0x010
+            );
+            assert_eq!(
+                field_offset(base, core::ptr::addr_of!((*base).GINTSTS)),
+                0x014
+            );
+            assert_eq!(
+                field_offset(base, core::ptr::addr_of!((*base).GINTMSK)),
+                0x018
+            );
+            assert_eq!(field_offset(base, core::ptr::addr_of!((*base).HPRT)), 0x440);
+        }
     }
 }
