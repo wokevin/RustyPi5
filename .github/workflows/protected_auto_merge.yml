@@ -1,0 +1,33 @@
+name: Protected branch auto-merge
+
+on:
+    workflow_run:
+        workflows: [Branch merge request signal]
+        types: [completed]
+
+permissions:
+    contents: read
+
+jobs:
+    request:
+        if: >-
+            ${{ github.event.workflow_run.event == 'push' &&
+                github.event.workflow_run.conclusion == 'success' &&
+                github.event.workflow_run.head_repository.full_name == github.repository &&
+                github.event.workflow_run.head_branch != 'master' }}
+        runs-on: ubuntu-22.04
+        environment: auto-merge
+        concurrency:
+            group: auto-merge-${{ github.event.workflow_run.head_branch }}
+            cancel-in-progress: false
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - name: Request protected auto-merge
+              env:
+                  GH_TOKEN: ${{ secrets.AUTO_PR_TOKEN }}
+                  REPOSITORY: ${{ github.repository }}
+                  SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+              run: python3 .github/scripts/request_auto_merge.py

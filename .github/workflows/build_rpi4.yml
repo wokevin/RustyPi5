@@ -4,21 +4,15 @@ on:
     push:
         branches:
             - master
-        paths-ignore:
-            - "doc/**"
-            - "docker/**"
     pull_request:
         branches:
             - master
-        paths-ignore:
-            - "doc/**"
-            - "docker/**"
     schedule:
         - cron: "0 5 * * *"
 
 jobs:
     build:
-        name: Build kernels
+        name: RPi4 kernel build
         runs-on: ubuntu-22.04
 
         steps:

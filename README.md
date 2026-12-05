@@ -87,19 +87,38 @@ requirements; see their detailed documentation.
 
 ### Branches and automatic merges
 
-Pushes to a branch run the repository's merge workflow, which immediately attempts to merge the
-pushed commit into `master` without waiting for CI. Existing push-triggered checks then run on
-`master`; their results do not currently block the merge. Set the repository Actions secret
-`AUTO_MERGE_TOKEN` to a fine-grained personal access token limited to this repository with
-Contents and Workflows read/write permissions. Never put the token in source or commit it. The
-account owning it must be allowed to push to `master`. Branch protection, an expired or missing
-token, merge conflicts, or disabled Actions can prevent the merge and are reported by the workflow.
-A future integration-test gate is not yet implemented.
+Branch pushes request a pull request and GitHub auto-merge into `master`. GitHub must require the
+RPi3 and RPi4 builds, code quality, unit tests and integration tests to pass before merging.
+Regression tests still run but do not block merging. Failed, cancelled, or missing required checks
+block the merge; a later push or rerun can supply passing results. The unit and integration gates
+also fail if a constituent job is skipped. GitHub treats a directly skipped required job as passing,
+so keep the required gate jobs unconditional. Conflicts, reviews, out-of-date branches, disabled
+Actions, and other protection rules can also block merging.
 
-Create new branches from an up-to-date `master` so they contain the merge workflow. If a branch
-predates the workflow, merge `master` into it before pushing. For local tracking of `master` while
-pushing to the branch of the same name, set `push.default` to `current` in this repository and set
-the branch's upstream to `origin/master`.
+Before enabling this workflow:
+
+1. Remove the old repository secret `AUTO_MERGE_TOKEN`; older branches may contain the old direct
+   merge workflow. Do not store the replacement token as a repository or organization secret.
+2. Protect `master` with a classic branch protection rule requiring pull requests, up-to-date
+   branches, and these GitHub Actions checks: `RPi3 kernel build`, `RPi4 kernel build`,
+   `Code Quality Checks`, `Unit required`, and `Integration required`. Bind each required check
+   to GitHub Actions. Apply the rule to administrators, disallow bypass and force pushes, and do
+   not require regression. Enable GitHub auto-merge and merge commits in repository settings.
+   Repository rulesets must not permit bypass either.
+3. Create an Actions environment named `auto-merge` and restrict its deployment branches to
+   `master` only. Put `AUTO_PR_TOKEN` in that environment, not in repository secrets. Use a
+   fine-grained token limited to this repository with Contents and Pull requests read/write and
+   Administration read permissions. Its account must be able to create and auto-merge pull
+   requests but must not be able to bypass branch protection. Never share or commit the token.
+4. Install both merge workflows on `master`. Branches must contain the credential-free
+   `Branch merge request signal` workflow; update older branches from `master` before pushing.
+   Verify the setup with a test branch, including a failed required check, before relying on it.
+
+The controller checks classic branch protection before requesting auto-merge. It does not configure
+GitHub settings, and cannot compensate for a misconfigured environment, bypass, or other rules.
+Enable GitHub's automatic branch updates or update an out-of-date branch manually. For local
+tracking of `master` while pushing to the branch of the same name, set `push.default` to `current`
+in this repository and set the branch's upstream to `origin/master`.
 
 [docker group]: https://docs.docker.com/engine/install/linux-postinstall/
 [Rust Analyzer extension]: https://marketplace.visualstudio.com/items?itemName=matklad.rust-analyzer

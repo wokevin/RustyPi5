@@ -49,7 +49,8 @@ def unit(directory):
     for path, pattern in [(ROOT / "common" / "tests", "test_*.py"),
                           (ROOT / "tests", "test_devtool_tools.py"),
                           (PROJECT / "tests", "test_*.py"),
-                          (PROJECT / "tools", "test_build_pi5_*.py")]:
+                          (PROJECT / "tools", "test_build_pi5_*.py"),
+                          (PROJECT / "tools", "test_prepare_pi5_usb_selftest.py")]:
         run([sys.executable, "-B", "-m", "unittest", "discover", "-s", path, "-p", pattern, "-v"], cwd=ROOT)
 
 
