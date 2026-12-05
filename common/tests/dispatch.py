@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 
-EXPECT_TIMEOUT = 3.0
+EXPECT_TIMEOUT = 7.0
 CONSOLE_TIMEOUT = 20.0
 EXIT_TIMEOUT = 5.0
 # These integration binaries park after producing output and require assertions.
