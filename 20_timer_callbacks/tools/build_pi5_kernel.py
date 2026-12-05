@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--nvme-root", action="store_true", help="Build the experimental writable NVMe root console")
+    mode.add_argument("--pcie-probe", action="store_true", help="Build the experimental non-writing PCIe diagnostic")
     mode.add_argument("--model-partition-probe", action="store_true", help="Build the read-only NVMe model partition probe")
     args = parser.parse_args(argv)
     try:
@@ -35,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.nvme_root:
             directory, binary_name, features = "pi5-root-build", "rustypi5-pi5-root.bin", "bsp_rpi5,pi5_nvme_root"
+        elif args.pcie_probe:
+            directory, binary_name, features = "pi5-pcie-probe-build", "rustypi5-pi5-pcie-probe.bin", "bsp_rpi5,pi5_pcie_probe"
         elif args.model_partition_probe:
             directory, binary_name, features = "pi5-model-partition-build", "rustypi5-pi5-model-probe.bin", "bsp_rpi5,pi5_nvme_model_partition_probe"
         else:

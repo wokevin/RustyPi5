@@ -405,6 +405,60 @@ build does not select a BSP or bare-metal target and is not equivalent. This
 kernel build does not enable the experimental NVMe probe and is not proof that
 the Pi kernel boots or mounts NVMe storage.
 
+### SD-card-free USB boot: diagnostic status
+
+A desktop connected to the Pi 5 USB-C port is the intended installation path; it is
+not implemented by the RustyPi5 installer yet. For an initial non-destructive hardware
+check without an SD card, Raspberry Pi's official [USB boot tool][rpiboot] can load
+its [read-only self-test][pi-self-test] into RAM. The self-test is a separate Linux-based
+image, not RustyPi5. It does not write storage, EEPROM, or OTP according to its
+maintainers. It displays the report on HDMI, or on a separate debug UART; it does not
+provide a USB console. Its Internet test sends device metadata to Raspberry Pi; leave
+Ethernet disconnected if this is not desired.
+
+On Windows, install and build `rpiboot` and its USB driver using the official
+Windows/Cygwin instructions, including their symlink requirements. The project can
+prepare a separate, unsigned self-test package using the pinned [self-test release ZIP]
+([upstream checksum script][self-test-download]) and [usbboot firmware archive].
+From `20_timer_callbacks`, after downloading both to known local paths, run:
+
+```powershell
+python -B tools\prepare_pi5_usb_selftest.py --self-test-zip C:\path\rpi-self-test-2026-11-27.zip --bootfiles C:\path\bootfiles.bin --output target\pi5-usb-selftest
+```
+
+The builder verifies the pinned SHA-256 digests, requires a new output directory under
+`target`, and does not access the Pi or any disk device. A failed extraction can leave
+an explicitly reported incomplete directory; remove that specific directory before
+retrying. Hash pins detect mismatches but do not authenticate the provenance of the
+inputs. The package is not signed for a secure-boot-enabled Pi. From the Cygwin
+environment, run `rpiboot -d` with the Cygwin path to the output directory, for example
+using `cygpath` to convert the absolute Windows path. Always specify the directory:
+the default mass-storage gadget exposes devices and is not this read-only test.
+
+With Pi power disconnected, hold the Pi 5 power button while connecting a data-capable
+USB-C cable from the host, as described in the upstream instructions. Use a suitable
+powered USB arrangement; a desktop USB port may not supply enough power for the Pi
+and NVMe. This is a hardware pre-check only, not a RustyPi5 installation or validation
+of its PCIe/DMA handoff. No USB boot or hardware test has yet been performed here.
+
+To build RustyPi5's separate, non-writing PCIe diagnostic from `20_timer_callbacks`:
+
+```powershell
+python -B tools\build_pi5_kernel.py --pcie-probe
+```
+
+The output is `target\pi5-pcie-probe-build\rustypi5-pi5-pcie-probe.bin`. It is not
+yet packaged for USB boot and its output is debug UART only. Its hardware ownership,
+firmware initialization and DMA prerequisites above still apply; do not boot it on
+physical hardware until those prerequisites and boot memory ownership are resolved.
+USB delivery, a RustyPi5 USB console, and safe NVMe installation remain future work.
+
+[rpiboot]: https://github.com/raspberrypi/usbboot
+[pi-self-test]: https://github.com/raspberrypi/usbboot/tree/master/rpi-self-test
+[self-test release ZIP]: https://github.com/raspberrypi/buildroot/releases/download/rpi-self-test-2026-11-27/rpi-self-test-2026-11-27.zip
+[self-test-download]: https://github.com/raspberrypi/usbboot/blob/2a2d584a5d9c292ce9f82add97a7af4a561574d3/rpi-self-test/download.sh
+[usbboot firmware archive]: https://github.com/raspberrypi/usbboot/raw/2a2d584a5d9c292ce9f82add97a7af4a561574d3/firmware/bootfiles.bin
+
 To build the experimental Pi 5 writable-root kernel instead, run:
 
 ```powershell
