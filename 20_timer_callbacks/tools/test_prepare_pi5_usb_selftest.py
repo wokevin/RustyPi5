@@ -46,7 +46,7 @@ class Pi5UsbSelftestTests(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def test_prepares_isolated_read_only_self_test_files(self):
-        self.assertEqual(module.prepare(self.archive, self.firmware, self.output), self.output)
+        self.assertEqual(module.prepare(self.archive, self.firmware, self.output), self.output.resolve())
         self.assertEqual({p.name for p in self.output.iterdir()}, {"boot.img", "bootfiles.bin", "config.txt"})
         self.assertEqual((self.output / "boot.img").read_bytes(), b"verified self-test image")
         self.assertEqual((self.output / "bootfiles.bin").read_bytes(), self.firmware.read_bytes())
