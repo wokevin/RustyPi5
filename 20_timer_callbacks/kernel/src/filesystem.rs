@@ -23,9 +23,18 @@ pub(crate) mod mkdir_test;
 #[cfg(feature = "pi5_nvme_model_probe")]
 #[path = "../../ai/kernel/filesystem_model_adapter.rs"]
 pub(crate) mod model_source;
+#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
+#[path = "filesystem/move_entry.rs"]
+pub(crate) mod move_entry;
+#[cfg(feature = "pi5_nvme_model_partition_probe")]
+#[path = "../../ai/kernel/partition_model_adapter.rs"]
+pub(crate) mod partition_model_source;
 #[cfg(any(test, feature = "pi5_nvme_root"))]
 #[path = "filesystem/pi5_root_session.rs"]
 pub mod pi5_root_session;
+#[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
+#[path = "filesystem/recycle_bin.rs"]
+pub(crate) mod recycle_bin;
 #[cfg(feature = "bsp_qemu_x86")]
 #[path = "filesystem/shell.rs"]
 pub mod shell;
@@ -144,7 +153,7 @@ impl Node {
     }
 
     fn accessible(&self, user: Identity) -> bool {
-        if self.kind == 0 {
+        if self.kind == 0 || self.kind >= 3 {
             return false;
         }
         let shift = if self.uid == user.uid {
@@ -234,8 +243,7 @@ impl Filesystem {
                     return Err("Invalid root inode");
                 }
             } else {
-                if node.parent >= index
-                    || !fs.node(disk, node.parent)?.directory
+                if !fs.node(disk, node.parent)?.directory
                     || node.name_length == 0
                     || node.name() == b"."
                     || node.name() == b".."
@@ -248,9 +256,27 @@ impl Filesystem {
                 }
                 for prior in 1..index {
                     let other = fs.node(disk, prior)?;
-                    if node.parent == other.parent && node.name() == other.name() {
+                    if node.kind < 3
+                        && other.kind > 0
+                        && other.kind < 3
+                        && node.parent == other.parent
+                        && node.name() == other.name()
+                    {
                         return Err("Duplicate directory entry");
                     }
+                }
+                let mut ancestor = node.parent;
+                let mut remaining = fs.count;
+                while ancestor != 0 {
+                    if remaining == 0 {
+                        return Err("Directory parent cycle");
+                    }
+                    let parent = fs.node(disk, ancestor)?;
+                    if !parent.directory {
+                        return Err("Invalid directory entry");
+                    }
+                    ancestor = parent.parent;
+                    remaining -= 1;
                 }
             }
             if node.directory || node.size == 0 {
@@ -310,7 +336,7 @@ impl Filesystem {
         let kind = u32_at(record, 0);
         let length = u32_at(record, 20) as usize;
         if !crc_update(!0, &record[..124]) != u32_at(record, 124)
-            || !(kind == 0 || kind == 1 || kind == 2)
+            || kind > 4
             || length > 63
             || u32_at(record, 12) & !0o7777 != 0
         {
@@ -332,11 +358,11 @@ impl Filesystem {
                 return Err("Invalid deleted inode");
             }
         } else if (index == 0 && (kind != 1 || parent != 0 || length != 0))
-            || (index != 0 && parent >= index)
+            || (index != 0 && (parent >= self.count || parent == index))
         {
             return Err("Invalid inode parent or root");
         }
-        if kind == 1 || size == 0 {
+        if kind == 1 || kind == 4 || size == 0 {
             if first != 0 || size != 0 {
                 return Err("Invalid empty inode extent");
             }
@@ -351,7 +377,7 @@ impl Filesystem {
         name.copy_from_slice(&record[40..104]);
         Ok(Node {
             kind,
-            directory: kind == 1,
+            directory: kind == 1 || kind == 4,
             uid: u32_at(record, 4),
             gid: u32_at(record, 8),
             mode: u32_at(record, 12),
@@ -375,13 +401,18 @@ impl Filesystem {
         }
         let mut current = index;
         let mut parent = node.parent;
+        let mut remaining = self.count;
         while current != 0 {
+            if remaining == 0 {
+                return Err("Directory parent cycle");
+            }
             let directory = self.node(disk, parent)?;
             if !directory.directory || !directory.accessible(user) {
                 return Err(UNAVAILABLE);
             }
             current = parent;
             parent = directory.parent;
+            remaining -= 1;
         }
         Ok(node)
     }

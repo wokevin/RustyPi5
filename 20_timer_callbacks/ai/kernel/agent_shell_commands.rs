@@ -23,7 +23,7 @@ text!(
 );
 text!(
     UNAVAILABLE,
-    b"Agent unavailable: no model or inference runtime connected; question not saved.\r\n"
+    b"I'm sorry Dave, I can't do that until I'm implemented.\r\nAgent unavailable: no model or inference runtime connected; question not saved.\r\n"
 );
 text!(CLEARED, b"Request cleared.\r\n");
 text!(SAVED, b"Request line added; no model connected.\r\n");

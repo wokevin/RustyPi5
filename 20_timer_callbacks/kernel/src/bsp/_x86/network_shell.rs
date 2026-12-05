@@ -10,7 +10,9 @@ macro_rules! text {
         static $name: [u8; $value.len()] = *$value;
     };
 }
-text!(HELP, b"net status | udp <IPv4> <port> <message>\r\n");
+text!(HELP, b"\
+  \x20\x20net status   Show network availability\r\n\
+  \x20\x20udp          Send UDP echo: udp <IPv4> <port> <message>\r\n");
 text!(
     UP,
     b"network: enabled; local firewall default deny; UDP 10.0.2.2:8081 allowed\r\n"

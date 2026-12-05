@@ -89,9 +89,9 @@ cat folder1/example.txt
 ls
 mkdir folder1/nested
 ls folder1
-rmdir folder1/nested
-rm folder1/example.txt
-rmdir folder1
+removedir folder1/nested
+unlink folder1/example.txt
+removedir folder1
 ls /etc
 cat /etc/os-release
 cd programs
@@ -103,27 +103,51 @@ The shell starts in `/home/usera`. Paths can be absolute or relative; repeated
 `/`, `.` and `..` are supported. `cd` with no argument goes to `/home/usera`;
 `ls` defaults to the current directory. `mkdir` creates one directory and
 `mkfile` creates one empty file. Both creation commands require read, write and
-search access to the parent and refuse existing names. `rm` removes a regular
-file and releases its current blocks; `rmdir` removes an empty directory, except
-the current directory. Deletion requires read, write and search access to the
-parent, and honors its sticky bit. Files spanning more than two block-bitmap
+search access to the parent and refuse existing names. `rm` recycles an owned
+regular file and `rmdir` recycles an owned empty directory, except the current
+directory. `unlink` and `removedir` permanently remove a live file or empty
+directory. Deletion requires read, write and search access to the parent, and
+honors its sticky bit. Files spanning more than two block-bitmap
 sectors cannot be deleted in a single transaction. `mkfile` does not overwrite files or
 update timestamps. `writefile <path> <text>` replaces the entire contents of an
 existing writable regular file, without a trailing newline. `append <path>
-<text>` appends to one. Neither creates files or supports empty text. The shell
+<text>` appends to one. Neither creates files or supports empty text.
+`truncate <path>` empties an existing writable regular file and releases its
+current blocks in the same journal transaction; it does not securely erase data.
+Truncation is subject to the 6 KiB existing-file write limit. The shell
 trims trailing spaces and has no quoting. A command line may contain up to 8191
 printable bytes; longer input is discarded instead of partially executed. A
 write or final appended file can be up to 6144 bytes; larger content is rejected.
 Writes stage data into newly allocated blocks and journal the inode and allocation
 bitmap. Staging failures leave the old file referenced; a committed transaction may
-appear after recovery even if the operation reported an error. Replacing files
-consumes additional blocks because old extents are not reclaimed. An empty
+appear after recovery even if the operation reported an error. Nonempty
+replacement consumes additional blocks because old extents are not reclaimed.
+Truncation releases the currently referenced extent only. An empty
 file may require a free block in its inode's ordered extent range; if none exists
 the write fails explicitly, even when other space is free.
 
-Names cannot contain spaces: `mkdir new folder` is rejected rather than creating
-two folders. Paths are limited to 127 printable ASCII bytes. No globbing,
-pipelines, links, or executable loader is implemented yet. The QEMU shell can
+`recycle <path>` and `recycle-dir <path>` are aliases for `rm` and `rmdir`.
+`bin` lists numeric IDs, original parent inode IDs,
+and names; `restore <id>` restores the original entry if its parent is still
+accessible and no live entry has that name. `purge <id>` permanently removes a
+recycled item and releases its current blocks. These operations are journaled.
+Recycled items retain their parent reference, preventing its deletion until the
+item is restored or purged. Only owned items can be recycled. Data is not securely
+erased by purge. There are no deletion times, capacity warnings, configurable
+cleanup, automatic cleanup, or space reserve yet. The listing stores the parent
+inode rather than a full original path; moving that parent also changes where a
+restored item appears.
+
+`mv <source> <destination>` moves a file or directory without replacing an
+existing entry. Its metadata change is journaled; errors after commit may replay
+on mount. Source and destination parents require read, write and search access,
+and sticky-directory ownership applies to the source. It rejects directory
+cycles. Shell paths passed to `mv` cannot contain spaces because there is no quoting.
+
+The filesystem supports spaces in names, but the shell has no quoting and its
+creation commands reject spaces: `mkdir new folder` does not create two folders.
+Paths are limited to 127 printable ASCII bytes and components to 63 bytes.
+No globbing, pipelines, links, or executable loader is implemented yet. The QEMU shell can
 interpret readable script files with `run`, using a separate session-local
 script PATH; see [SCRIPTING.md](SCRIPTING.md). File loading uses the same
 identity and access checks as browsing. `cat` displays text, replacing non-text/control bytes
@@ -196,11 +220,12 @@ Python `zlib.crc32`). CRCs detect accidental corruption, not malicious tampering
 
 The single block bitmap limits v1 to 32768 blocks (128 MiB). Directory entries
 are represented by each inode's parent and name, not separate directory data
-blocks. Inode IDs below `inode_count` are either live or deleted tombstones;
-parents precede children. Deleted inode slots are not reused, so creation can
-still exhaust the 256 slots. Older kernels do not understand tombstones and
-cannot mount a disk containing deletions. This deliberately small first format is bounded and does not require the
-kernel's currently tiny heap. Extents appear in nonoverlapping inode order.
+blocks. Inode IDs below `inode_count` are live entries, recycled entries, or
+deleted tombstones. Parents may have higher inode IDs after a move; mount checks
+that parent chains are valid and acyclic. Deleted inode slots are not reused,
+so creation can still exhaust the 256 slots. This deliberately small first format
+is bounded and does not require the kernel's currently tiny heap. Extents appear
+in nonoverlapping inode order, including extents held by recycled files.
 
 Superblock offsets:
 
@@ -220,24 +245,24 @@ Inode offsets:
 
 | Offset | Type | Field |
 |---:|---|---|
-| 0 | u32 | Kind: 0 deleted tombstone, 1 directory, 2 regular file |
+| 0 | u32 | Kind: 0 deleted tombstone, 1 directory, 2 regular file, 3 recycled file, 4 recycled directory |
 | 4, 8 | u32 each | UID, GID |
 | 12 | u32 | Mode bits (07777 mask) |
 | 16 | u32 | Parent inode |
 | 20 | u32 | Name length, 1-63 (root alone has an empty name) |
 | 24 | u64 | First data block; zero for directories/empty files |
 | 32 | u64 | File byte length; zero for directories |
-| 40 | 64 bytes | ASCII name, no `/`, whitespace, `.` or `..` names |
+| 40 | 64 bytes | Printable ASCII name; no `/`, `.` or `..` names |
 | 104 | 20 bytes | Reserved |
 | 124 | u32 | CRC-32 of bytes 0-123 |
 
 The guest validates primary GPT checksums, every used partition's bounds and
 non-overlap, version, filesystem bounds, inode CRCs, allocated metadata/data,
-inode types, parent order, names, duplicate siblings, and file extent
+inode types, parent chains, names, duplicate live siblings, and file extent
 overflow/overlap before mounting. GPT checksums are not authentication and this
 mount validation is not yet a storage-service capability or write permission.
-Each inode read also checks parent ordering and extent bounds, so changed or damaged metadata
-cannot direct a file read outside the filesystem or create a parent cycle. This
+Inode reads check parent bounds and extent bounds; authorized ancestor traversal
+is bounded and reports cycles. This
 is not authentication: CRCs can be recomputed, and allocation, overlap, names,
 and permissions are not fully revalidated against a changing disk after mount.
 The disk must not be modified while mounted. Unknown versions/types fail rather
@@ -335,8 +360,10 @@ file check for bare-metal boot ([firmware documentation](https://www.raspberrypi
 This shifts responsibility for selecting the correct device tree for the actual
 board revision to the operator; the installer's broad model check does not verify
 that revision. The core checks the project's AArch64 Image header and boot capacity, but generic callers
-must validate the device tree themselves. It flushes and checks written sectors before
-publishing the GPT. Installation destroys existing partition metadata but does
+must validate the device tree themselves. It invalidates, flushes and reads back
+both old GPT headers and the MBR before writing new contents, then flushes and
+checks written sectors before publishing the new GPT. Readback does not establish
+media durability. Installation destroys existing partition metadata but does
 not securely erase old data; errors or power loss can leave the destination
 unusable. The core requires a device-reported controller serial and namespace,
 exposes the target and layout for review, and requires exact `OVERWRITE <serial>
@@ -403,8 +430,9 @@ firmware PCIe configuration; it does not initialize PCIe or provide general NVMe
 boot handoff.
 
 The console provides `pwd`, `ls`, `cd`, `cat`, `mkdir`, `mkfile`, `writefile`,
-`append`, `rm`, and `rmdir`, plus `help` and `exit`. It uses the demo UID/GID
-1000/1000, with no login or privilege isolation. Commands and their filesystem
+`append`, `truncate`, `mv`, `rm`, `rmdir`, `recycle`, `recycle-dir`, `bin`,
+`restore`, `purge`, `unlink`, and `removedir`, plus `help` and `exit`. It uses
+the demo UID/GID 1000/1000, with no login or privilege isolation. Commands and their filesystem
 limits are as described in the Shell section above. Input is printable ASCII up
 to 8191 bytes; malformed input is rejected. On a device or journal error the
 session stops, reports the error and attempts controller shutdown; a completed
@@ -443,10 +471,43 @@ or firmware-initialized PCIe. The installer and installed system use the BCM2712
 three-pin debug UART at 115200 baud, 8N1. Booting an installed NVMe also requires
 an EEPROM boot order that includes NVMe; see the [official NVMe boot documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#nvme-ssd-boot).
 
-The command requires both existing files. It validates their basic AArch64/DTB
-headers and prints SHA-256 digests. Optional exact pins can be supplied as
-`--kernel-sha256` and `--dtb-sha256`. Header validation and pinned digests do
-not authenticate or verify provenance. Host checks are in
+### Serial install and first-boot checklist
+
+1. Prepare a separate FAT boot medium with the packaged `kernel8.img`,
+   `rpi5.dtb`, and `config.txt` at its root. Choose a DTB for the actual board
+   revision. Use the three-pin debug UART (not the GPIO UART), connected to a
+   compatible 3.3 V serial adapter with ground shared; use 115200 baud, 8N1.
+   Do not connect adapter power to the Pi. Confirm the disposable NVMe target
+   independently before starting.
+2. Generate three different version-4 UUIDs in advance, for example by running
+   `[guid]::NewGuid()` three times in PowerShell. Enter responses one at a time
+   after each prompt: `I OWN PCIE`, the disk, boot and root UUIDs, and `READ NVME`
+   within its 15-second window. The ownership response is an attestation, not a
+   way to make the hardware quiescent. Input is discarded between prompts.
+3. Review the displayed controller, serial, namespace and partition ranges. If
+   anything is unexpected, cancel instead of confirming. Only for the approved
+   disposable target, enter the displayed `OVERWRITE <serial> <namespace>`
+   challenge exactly. The installer reports its current stage and a count for
+   every 256 content sectors written or verified; these counts do not indicate
+   a completed flush. Any error after writing begins may leave the SSD unusable;
+   do not interpret a stopped installer as a successful installation.
+4. After the completion message, power down, remove the installer boot medium,
+   and select NVMe boot using the Pi's existing EEPROM configuration. On the
+   installed system, respond to `READ NVME`, review the target again, then enter
+   the displayed `MOUNT <serial> 1` challenge. Mount may replay a journal and
+   write to the SSD.
+5. At `rustypi5>`, run `pwd`, `ls`, `mkfile install-check`,
+   `writefile install-check persistence-check`, and `cat install-check`. After
+   `exit`, power-cycle, repeat the read and mount confirmations, then run
+   `cat install-check`; it should print `persistence-check`. `exit` shuts down
+   the NVMe controller and parks the kernel; it does not power off the Pi.
+
+The command requires both existing files. It validates the AArch64 Image header,
+DTB header and size, and combined boot-partition capacity before building, and
+prints SHA-256 digests. The running installer additionally parses the complete
+DTB and checks its root compatibility. Optional exact pins can be supplied as
+`--kernel-sha256` and `--dtb-sha256`. These checks do not authenticate the
+payloads or establish board-revision compatibility. Host checks are in
 `tools/test_build_pi5_installer.py`. The output is a raw boot binary, not a disk
 image. `--output` must name a `.bin` file under the project's existing `target`
 directory; without it the builder retains its historical output name,
@@ -538,7 +599,8 @@ stop the mount. A failed operation may appear after recovery if it was committed
 the inode and allocation bitmap metadata. Data staging failures leave the old file
 referenced; an operation whose journal commit began may appear after recovery.
 Deletion journals a tombstone, inode bitmap, and up to two block-bitmap sectors.
-Deleted data is not securely erased, and replaced extents are not reclaimed. The QEMU ATA
+Truncation journals the empty inode and releases its current blocks. Deleted and
+truncated data is not securely erased, and older replaced extents are not reclaimed. The QEMU ATA
 backend permits journal writes only within the validated root partition; it is not
 a storage capability.
 

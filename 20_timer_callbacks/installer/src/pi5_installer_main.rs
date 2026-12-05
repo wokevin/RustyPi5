@@ -10,7 +10,7 @@ use libkernel::{bsp, console, cpu, driver, exception, memory, time};
 use rustypi5_installer::{
     nvme_installer_bridge::SessionDevice,
     nvme_installer_input::{parse_gpt_uuid, InputLine},
-    InstallIds, PreparedInstall,
+    InstallIds, InstallProgress, PreparedInstall,
 };
 
 // Supplied at compile time. The kernel must be the intended, prepatched payload,
@@ -125,7 +125,25 @@ unsafe fn run_installer() -> Result<(), &'static str> {
             "Confirmation (anything else cancels):",
             &mut response_buffer,
         )?;
-        plan.confirm_and_install(response)
+        plan.confirm_and_install_with_progress(response, |stage| match stage {
+            InstallProgress::InvalidatingPartitionHeaders => {
+                libkernel::info!("Install: invalidating and checking old partition headers")
+            }
+            InstallProgress::WritingContents => libkernel::info!("Install: writing contents"),
+            InstallProgress::ContentsWritten(count) => {
+                libkernel::info!("Install: wrote {} content sectors", count)
+            }
+            InstallProgress::VerifyingContents => libkernel::info!("Install: verifying contents"),
+            InstallProgress::ContentsVerified(count) => {
+                libkernel::info!("Install: verified {} content sectors", count)
+            }
+            InstallProgress::PublishingPartitionHeaders => {
+                libkernel::info!("Install: publishing partition headers")
+            }
+            InstallProgress::VerifyingPartitionHeaders => {
+                libkernel::info!("Install: verifying partition headers")
+            }
+        })
     })
 }
 

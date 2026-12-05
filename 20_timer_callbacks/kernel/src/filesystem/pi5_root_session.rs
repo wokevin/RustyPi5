@@ -6,7 +6,8 @@
 //! atomic sector writes and a device that honors flush ordering.
 
 use super::{
-    delete, journal_marker, mkdir_test, write_file, write_journal, Filesystem, Identity, SectorRead,
+    delete, journal_marker, mkdir_test, move_entry, recycle_bin, write_file, write_journal,
+    Filesystem, Identity, SectorRead,
 };
 
 /// Exclusive 512-byte-sector device access for the lifetime of a root session.
@@ -295,8 +296,70 @@ impl<'a, D: RootDevice> RootSession<'a, D> {
                 fs.count += 1;
                 Ok(())
             }
-            b"rm" | b"rmdir" => {
-                let transaction = delete::prepare(fs, disk, *cwd, args, USER, command == b"rmdir")?;
+            b"unlink" | b"removedir" => {
+                let transaction =
+                    delete::prepare(fs, disk, *cwd, args, USER, command == b"removedir")?;
+                disk.journal(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    Some(&transaction.changes[..transaction.count]),
+                )
+            }
+            b"bin" => {
+                if !args.is_empty() {
+                    return Err("Usage: bin");
+                }
+                recycle_bin::list(fs, disk, USER, &mut emit)
+            }
+            b"rm" | b"rmdir" | b"recycle" | b"recycle-dir" | b"restore" => {
+                let change = if command == b"restore" {
+                    recycle_bin::restore(fs, disk, recycle_bin::parse_id(args)?, USER)?
+                } else {
+                    recycle_bin::recycle(
+                        fs,
+                        disk,
+                        *cwd,
+                        args,
+                        USER,
+                        command == b"recycle-dir" || command == b"rmdir",
+                    )?
+                };
+                disk.journal(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    Some(core::slice::from_ref(&change)),
+                )
+            }
+            b"purge" => {
+                let transaction = recycle_bin::purge(fs, disk, recycle_bin::parse_id(args)?, USER)?;
+                disk.journal(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    Some(&transaction.changes[..transaction.count]),
+                )
+            }
+            b"mv" => {
+                let separator = args
+                    .iter()
+                    .position(|byte| *byte == b' ')
+                    .ok_or("Usage: mv <source> <destination>")?;
+                let source = &args[..separator];
+                let destination = &args[separator + 1..];
+                if source.is_empty() || destination.is_empty() || destination.contains(&b' ') {
+                    return Err("Usage: mv <source> <destination>");
+                }
+                let change = move_entry::prepare(fs, disk, *cwd, source, destination, USER)?;
+                disk.journal(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    Some(core::slice::from_ref(&change)),
+                )
+            }
+            b"truncate" => {
+                if args.is_empty() {
+                    return Err("Usage: truncate <path>");
+                }
+                let transaction = write_file::prepare(fs, disk, *cwd, args, &[], USER)?;
                 disk.journal(
                     fs.start,
                     fs.start + fs.blocks * 8,

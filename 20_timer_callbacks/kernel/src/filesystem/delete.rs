@@ -23,6 +23,19 @@ pub(crate) fn prepare(
     user: Identity,
     directory: bool,
 ) -> Result<Transaction, &'static str> {
+    let inode = validate_target(fs, disk, cwd, path, user, directory)?;
+    let node = fs.node(disk, inode)?;
+    prepare_inode(fs, disk, inode, &node)
+}
+
+pub(super) fn validate_target(
+    fs: &Filesystem,
+    disk: &mut impl SectorRead,
+    cwd: u32,
+    path: &[u8],
+    user: Identity,
+    directory: bool,
+) -> Result<u32, &'static str> {
     if path.is_empty() || path.len() > 127 {
         return Err("Invalid path (maximum 127 ASCII bytes)");
     }
@@ -72,6 +85,15 @@ pub(crate) fn prepare(
         }
     }
 
+    Ok(inode)
+}
+
+pub(super) fn prepare_inode(
+    fs: &Filesystem,
+    disk: &mut impl SectorRead,
+    inode: u32,
+    node: &super::Node,
+) -> Result<Transaction, &'static str> {
     let mut changes = [
         Change {
             sector: fs.start + 24 + inode as u64 / 4,

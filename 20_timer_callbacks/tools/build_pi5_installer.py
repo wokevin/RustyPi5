@@ -29,25 +29,28 @@ def validate_kernel(path: Path) -> None:
     data = path.read_bytes()
     if len(data) < 64:
         raise ValueError("kernel payload is shorter than an AArch64 Linux Image header")
-    branch = struct.unpack_from("<I", data, 0)[0]
-    text_address = struct.unpack_from("<Q", data, 8)[0]
-    image_size = struct.unpack_from("<Q", data, 16)[0]
-    flags = struct.unpack_from("<Q", data, 24)[0]
-    magic = struct.unpack_from("<I", data, 56)[0]
+    branch, reserved_word = struct.unpack_from("<II", data, 0)
+    text_address, image_size, flags = struct.unpack_from("<QQQ", data, 8)
+    reserved = struct.unpack_from("<QQQ", data, 32)
+    magic, reserved_tail = struct.unpack_from("<II", data, 56)
     if branch != 0x14000010:
         raise ValueError("kernel payload has an invalid AArch64 Image branch instruction")
     if text_address != 0x80000:
         raise ValueError("kernel payload is not linked at physical address 0x80000")
-    if image_size < len(data) or image_size & 0xffff:
+    if image_size < len(data) or image_size & 0xffff or image_size > 0x40000000 - 0x80000:
         raise ValueError("kernel payload has an invalid or truncated Image size")
     if flags != 6:
         raise ValueError("kernel payload flags are not the project's 64 KiB-page setting")
     if magic != 0x644D5241:
         raise ValueError("kernel payload does not contain the ARM64 Image magic")
+    if reserved_word or any(reserved) or reserved_tail:
+        raise ValueError("kernel payload has nonzero reserved Image header fields")
 
 
 def validate_device_tree(path: Path) -> None:
     data = path.read_bytes()
+    if len(data) > 2 * 1024 * 1024:
+        raise ValueError("device-tree payload exceeds the installer's 2 MiB limit")
     if len(data) < 40:
         raise ValueError("device-tree payload is shorter than an FDT header")
     if struct.unpack_from(">I", data, 0)[0] != 0xd00dfeed:
@@ -55,6 +58,13 @@ def validate_device_tree(path: Path) -> None:
     total_size = struct.unpack_from(">I", data, 4)[0]
     if total_size < 40 or total_size > len(data):
         raise ValueError("device-tree payload has an invalid or truncated FDT size")
+
+
+def validate_boot_capacity(kernel_size: int, dtb_size: int) -> None:
+    kernel_clusters = (kernel_size + 511) // 512
+    dtb_clusters = (dtb_size + 511) // 512
+    if kernel_clusters + dtb_clusters > 131072 - (32 + 2 * 1024) - 2:
+        raise ValueError("kernel and device-tree payloads exceed installer boot partition capacity")
 
 
 def sha256(path: Path) -> str:
@@ -98,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         dtb = existing_file(args.dtb, "device tree")
         validate_kernel(kernel)
         validate_device_tree(dtb)
+        validate_boot_capacity(kernel.stat().st_size, dtb.stat().st_size)
         kernel_digest = verify_digest(kernel, args.kernel_sha256, "kernel")
         dtb_digest = verify_digest(dtb, args.dtb_sha256, "DTB")
 

@@ -188,6 +188,177 @@ fn mkfile_creates_private_empty_file_and_refuses_invalid_requests() {
 }
 
 #[test]
+fn filesystem_paths_with_spaces_support_persistent_binary_files() {
+    let mut disk = Disk::open();
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let directory = b"/home/usera/project files";
+    let changes = filesystem::mkdir_test::prepare(&fs, &mut disk, 0, directory, USER).unwrap();
+    let updates: Vec<_> = changes.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &updates).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let path = b"/home/usera/project files/a file.bin";
+    let changes = filesystem::mkdir_test::prepare_file(&fs, &mut disk, 0, path, USER).unwrap();
+    let updates: Vec<_> = changes.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &updates).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert!(filesystem::mkdir_test::prepare_file(&fs, &mut disk, 0, path, USER).is_err());
+    assert_eq!(fs.lookup(&mut disk, 0, path, OTHER), Err("Path unavailable"));
+    let content = [0, 1, b' ', 0xff, b'\n'];
+    let transaction = filesystem::write_file::prepare(&fs, &mut disk, 0, path, &content, USER).unwrap();
+    let updates: Vec<_> = transaction.changes[..transaction.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &updates).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let inode = fs.lookup(&mut disk, 0, path, USER).unwrap();
+    let mut output = [0; 5];
+    assert_eq!(fs.read_file(&mut disk, inode, USER, &mut output).unwrap(), content.len());
+    assert_eq!(output, content);
+    let transaction = filesystem::delete::prepare(&fs, &mut disk, 0, path, USER, false).unwrap();
+    let updates: Vec<_> = transaction.changes[..transaction.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &updates).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert_eq!(fs.lookup(&mut disk, 0, path, USER), Err("Path unavailable"));
+}
+
+#[test]
+fn journaled_move_supports_newer_parent_and_preserves_contents() {
+    let mut disk = Disk::open();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    let changes = filesystem::mkdir_test::prepare(&fs, &mut disk, 0, b"/home/usera/new folder", USER).unwrap();
+    let updates: Vec<_> = changes.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &updates).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let source = b"/home/usera/welcome.txt";
+    let target = b"/home/usera/new folder/moved.txt";
+    assert!(filesystem::move_entry::prepare(&fs, &mut disk, 0, b"/system", b"/home/usera/system", USER).is_err());
+    assert!(filesystem::move_entry::prepare(&fs, &mut disk, 0, b"/README.txt", b"/home/usera/readme", USER).is_err());
+    assert!(filesystem::move_entry::prepare(&fs, &mut disk, 0, source, b"/home/usera/programs", USER).is_err());
+    assert_eq!(filesystem::move_entry::prepare(&fs, &mut disk, 0, b"/home/usera/new folder", b"/home/usera/new folder/cycle", USER).err(), Some("Cannot move a directory into itself"));
+    let change = filesystem::move_entry::prepare(&fs, &mut disk, 0, source, target, USER).unwrap();
+    let changes = [write_journal::Change { sector: change.sector, data: change.data }];
+    disk.fail_at = Some(change.sector);
+    assert_eq!(journal.commit(&mut disk, &changes), Err("Injected disk failure"));
+    disk.fail_at = None;
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert_eq!(fs.lookup(&mut disk, 0, source, USER), Err("Path unavailable"));
+    let inode = fs.lookup(&mut disk, 0, target, USER).unwrap();
+    assert_eq!(fs.lookup(&mut disk, 0, target, OTHER), Err("Path unavailable"));
+    let mut output = [0; 128];
+    let count = fs.read_file(&mut disk, inode, USER, &mut output).unwrap();
+    assert_eq!(&output[..count], b"Welcome, User A. This is your private home directory.\n");
+    let change = filesystem::move_entry::prepare(&fs, &mut disk, 0, target, source, USER).unwrap();
+    journal.commit(&mut disk, &[write_journal::Change { sector: change.sector, data: change.data }]).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert_eq!(fs.lookup(&mut disk, 0, source, USER).unwrap(), inode);
+    let change = filesystem::move_entry::prepare(&fs, &mut disk, 0, source, target, USER).unwrap();
+    journal.commit(&mut disk, &[write_journal::Change { sector: change.sector, data: change.data }]).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let change = filesystem::move_entry::prepare(&fs, &mut disk, 0, b"/home/usera/new folder", b"/home/usera/programs/folder", USER).unwrap();
+    journal.commit(&mut disk, &[write_journal::Change { sector: change.sector, data: change.data }]).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert_eq!(fs.lookup(&mut disk, 0, b"/home/usera/programs/folder/moved.txt", USER).unwrap(), inode);
+    assert_eq!(fs.lookup(&mut disk, 0, b"/home/usera/new folder", USER), Err("Path unavailable"));
+}
+
+#[test]
+fn recycle_bin_persists_restores_without_overwrite_and_purges() {
+    let mut disk = Disk::open();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let path = b"/home/usera/welcome.txt";
+    let inode = fs.lookup(&mut disk, 0, path, USER).unwrap();
+    assert!(filesystem::recycle_bin::recycle(&fs, &mut disk, 0, b"/system", USER, true).is_err());
+    assert!(filesystem::recycle_bin::recycle(&fs, &mut disk, 0, b"/README.txt", USER, false).is_err());
+    let change = filesystem::recycle_bin::recycle(&fs, &mut disk, 0, path, USER, false).unwrap();
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    disk.fail_at = Some(change.sector);
+    assert_eq!(journal.commit(&mut disk, &[write_journal::Change { sector: change.sector, data: change.data }]), Err("Injected disk failure"));
+    disk.fail_at = None;
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert_eq!(fs.lookup(&mut disk, 0, path, USER), Err("Path unavailable"));
+    assert_eq!(fs.read_file(&mut disk, inode, USER, &mut [0; 128]), Err("Path unavailable"));
+    assert!(filesystem::recycle_bin::restore(&fs, &mut disk, inode, OTHER).is_err());
+    assert!(filesystem::recycle_bin::purge(&fs, &mut disk, inode, OTHER).is_err());
+    let mut listing = Vec::new();
+    filesystem::recycle_bin::list(&fs, &mut disk, USER, |part| listing.extend_from_slice(part)).unwrap();
+    assert!(listing.ends_with(b"welcome.txt\n"));
+    let mut other_listing = Vec::new();
+    filesystem::recycle_bin::list(&fs, &mut disk, OTHER, |part| other_listing.extend_from_slice(part)).unwrap();
+    assert!(other_listing.is_empty());
+    let create = filesystem::mkdir_test::prepare_file(&fs, &mut disk, 0, path, USER).unwrap();
+    let updates: Vec<_> = create.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &updates).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert_eq!(filesystem::recycle_bin::restore(&fs, &mut disk, inode, USER).err(), Some("Original destination already exists"));
+    let deletion = filesystem::delete::prepare(&fs, &mut disk, 0, path, USER, false).unwrap();
+    let changes: Vec<_> = deletion.changes[..deletion.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let restore = filesystem::recycle_bin::restore(&fs, &mut disk, inode, USER).unwrap();
+    journal.commit(&mut disk, &[write_journal::Change { sector: restore.sector, data: restore.data }]).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let mut bytes = [0; 128];
+    let count = fs.read_file(&mut disk, inode, USER, &mut bytes).unwrap();
+    assert_eq!(&bytes[..count], b"Welcome, User A. This is your private home directory.\n");
+    let change = filesystem::recycle_bin::recycle(&fs, &mut disk, 0, path, USER, false).unwrap();
+    journal.commit(&mut disk, &[write_journal::Change { sector: change.sector, data: change.data }]).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let purge = filesystem::recycle_bin::purge(&fs, &mut disk, inode, USER).unwrap();
+    let changes: Vec<_> = purge.changes[..purge.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert!(filesystem::recycle_bin::restore(&fs, &mut disk, inode, USER).is_err());
+    assert!(filesystem::recycle_bin::parse_id(b"12x").is_err());
+    assert!(filesystem::recycle_bin::parse_id(b"4294967296").is_err());
+}
+
+#[test]
+fn recycled_directory_remains_recoverable_and_pins_parent() {
+    let mut disk = Disk::open();
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let parent = b"/home/usera/recycle-parent";
+    let child = b"/home/usera/recycle-parent/child";
+    let changes = filesystem::mkdir_test::prepare(&fs, &mut disk, 0, parent, USER).unwrap();
+    let updates: Vec<_> = changes.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &updates).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let changes = filesystem::mkdir_test::prepare(&fs, &mut disk, 0, child, USER).unwrap();
+    let updates: Vec<_> = changes.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &updates).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let inode = fs.lookup(&mut disk, 0, child, USER).unwrap();
+    assert_eq!(filesystem::recycle_bin::recycle(&fs, &mut disk, 0, parent, USER, true).err(), Some("Directory is not empty"));
+    let change = filesystem::recycle_bin::recycle(&fs, &mut disk, 0, child, USER, true).unwrap();
+    journal.commit(&mut disk, &[write_journal::Change { sector: change.sector, data: change.data }]).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert_eq!(fs.lookup(&mut disk, 0, child, USER), Err("Path unavailable"));
+    assert_eq!(filesystem::delete::prepare(&fs, &mut disk, 0, parent, USER, true).err(), Some("Directory is not empty"));
+    let restore = filesystem::recycle_bin::restore(&fs, &mut disk, inode, USER).unwrap();
+    journal.commit(&mut disk, &[write_journal::Change { sector: restore.sector, data: restore.data }]).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let restored = fs.lookup(&mut disk, 0, child, USER).unwrap();
+    assert!(fs.node(&mut disk, restored).unwrap().directory);
+}
+
+#[test]
+fn multi_inode_parent_cycles_are_rejected_after_mount_and_on_remount() {
+    let mut disk = Disk::open();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    disk.inode(4, |node| node[16..20].copy_from_slice(&5u32.to_le_bytes()));
+    assert_eq!(fs.lookup(&mut disk, 4, b".", USER), Err("Directory parent cycle"));
+    assert_eq!(Filesystem::mount(&mut disk).err(), Some("Directory parent cycle"));
+}
+
+#[test]
 fn file_write_allocates_replaces_checks_permissions_and_recovers() {
     let mut disk = Disk::open();
     let fs = Filesystem::mount(&mut disk).unwrap();
@@ -197,7 +368,7 @@ fn file_write_allocates_replaces_checks_permissions_and_recovers() {
     let changes: Vec<_> = create.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
     journal.commit(&mut disk, &changes).unwrap();
     let fs = Filesystem::mount(&mut disk).unwrap();
-    for (path, content) in [(b"/README.txt".as_slice(), b"denied".as_slice()), (b"/home/usera".as_slice(), b"denied".as_slice()), (b"/home/usera/note".as_slice(), b"".as_slice())] {
+    for (path, content) in [(b"/README.txt".as_slice(), b"denied".as_slice()), (b"/home/usera".as_slice(), b"denied".as_slice()), (b"/README.txt".as_slice(), b"".as_slice())] {
         assert!(filesystem::write_file::prepare(&fs, &mut disk, 0, path, content, USER).is_err());
     }
     disk.fail_data = true;
@@ -238,6 +409,54 @@ fn file_write_allocates_replaces_checks_permissions_and_recovers() {
     let mut output = [0; 6144];
     assert_eq!(fs.read_file(&mut disk, inode, USER, &mut output).unwrap(), 6144);
     assert_eq!(output, [b'x'; 6144]);
+}
+
+#[test]
+fn truncate_recovers_and_reclaims_both_bitmap_sectors() {
+    let mut disk = Disk::open();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let path = b"/home/usera/truncate";
+    let create = filesystem::mkdir_test::prepare_file(&fs, &mut disk, 0, path, USER).unwrap();
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    let changes: Vec<_> = create.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    disk.change(ROOT + 16, |bitmap| {
+        for block in 11..4095 { bitmap[block / 8] |= 1 << (block % 8); }
+    });
+    let write = filesystem::write_file::prepare(&fs, &mut disk, 0, path, &[b'x'; 6144], USER).unwrap();
+    let changes: Vec<_> = write.changes[..write.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    assert_eq!(filesystem::write_file::prepare(&fs, &mut disk, 0, path, &[], OTHER).err(), Some("Path unavailable"));
+    let truncate = filesystem::write_file::prepare(&fs, &mut disk, 0, path, &[], USER).unwrap();
+    assert_eq!(truncate.count, 3);
+    assert_eq!(truncate.changes[1].sector, ROOT + 16);
+    assert_eq!(truncate.changes[2].sector, ROOT + 17);
+    assert_eq!(truncate.changes[1].data[511] & 0x80, 0);
+    assert_eq!(truncate.changes[2].data[0] & 0x01, 0);
+    let changes: Vec<_> = truncate.changes[..truncate.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    disk.fail_at = Some(changes[0].sector);
+    assert_eq!(journal.commit(&mut disk, &changes), Err("Injected disk failure"));
+    disk.fail_at = None;
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let inode = fs.lookup(&mut disk, 0, path, USER).unwrap();
+    assert_eq!(fs.read_file(&mut disk, inode, USER, &mut []).unwrap(), 0);
+    let empty = filesystem::write_file::prepare(&fs, &mut disk, 0, path, &[], USER).unwrap();
+    assert_eq!(empty.count, 1);
+    let changes: Vec<_> = empty.changes[..empty.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let write = filesystem::write_file::prepare(&fs, &mut disk, 0, path, b"new", USER).unwrap();
+    assert_ne!(write.changes[1].data[511] & 0x80, 0);
+    let changes: Vec<_> = write.changes[..write.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let mut output = [0; 3];
+    assert_eq!(fs.read_file(&mut disk, inode, USER, &mut output).unwrap(), 3);
+    assert_eq!(&output, b"new");
 }
 
 #[test]
@@ -801,7 +1020,7 @@ fn duplicate_names_and_unknown_inode_types_are_rejected() {
     });
     assert!(Filesystem::mount(&mut disk).is_err());
     let mut disk = Disk::open();
-    disk.inode(8, |node| node[..4].copy_from_slice(&3u32.to_le_bytes()));
+    disk.inode(8, |node| node[..4].copy_from_slice(&5u32.to_le_bytes()));
     assert!(Filesystem::mount(&mut disk).is_err());
 }
 

@@ -513,6 +513,25 @@ impl<'a> InstallPlan<'a> {
     }
 }
 
+/// Installation progress reported after confirmation and device revalidation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallProgress {
+    /// Existing partition headers are about to be invalidated.
+    InvalidatingPartitionHeaders,
+    /// Boot, root and partition-table sectors are being written.
+    WritingContents,
+    /// The reported number of content sectors have been written successfully.
+    ContentsWritten(u64),
+    /// Written content is being read back and checked.
+    VerifyingContents,
+    /// The reported number of content sectors have been verified successfully.
+    ContentsVerified(u64),
+    /// GPT headers and the protective MBR are being published.
+    PublishingPartitionHeaders,
+    /// Published GPT headers and the protective MBR are being verified.
+    VerifyingPartitionHeaders,
+}
+
 /// Prepared destructive installation holding an exclusive device borrow.
 ///
 /// Present the identity, sector count, boot and root ranges, unused capacity,
@@ -600,6 +619,19 @@ impl<'device, 'kernel, D: BlockDevice> PreparedInstall<'device, 'kernel, D> {
     /// operator. Errors or power loss may leave the device unusable. Readback
     /// is not proof of durable media or a working Pi boot.
     pub fn confirm_and_install(self, confirmation: &str) -> Result<(), &'static str> {
+        self.confirm_and_install_with_progress(confirmation, |_| {})
+    }
+
+    /// Install with progress notifications; callbacks must not access the device.
+    ///
+    /// Stage notifications precede their operations. Sector counts are emitted
+    /// after every 256 successful content operations, not after the final flush.
+    /// No notification indicates success; only a successful return does so.
+    pub fn confirm_and_install_with_progress(
+        self,
+        confirmation: &str,
+        mut progress: impl FnMut(InstallProgress),
+    ) -> Result<(), &'static str> {
         let mut challenge = [0; 48];
         if confirmation != self.confirmation_text(&mut challenge)? {
             return Err("Installation confirmation does not match target");
@@ -607,29 +639,57 @@ impl<'device, 'kernel, D: BlockDevice> PreparedInstall<'device, 'kernel, D> {
         if self.device.identity()? != self.target {
             return Err("Installation target identity changed after review");
         }
-        install(self.device, &self.plan)
+        install(self.device, &self.plan, &mut progress)
     }
 }
 
-fn install<D: BlockDevice>(device: &mut D, plan: &InstallPlan<'_>) -> Result<(), &'static str> {
+fn install<D: BlockDevice>(
+    device: &mut D,
+    plan: &InstallPlan<'_>,
+    progress: &mut impl FnMut(InstallProgress),
+) -> Result<(), &'static str> {
     if device.sectors() != plan.sectors {
         return Err("Installation target geometry changed after planning");
     }
+    progress(InstallProgress::InvalidatingPartitionHeaders);
     let empty = [0; 512];
     device.write_sector(1, &empty)?;
     device.write_sector(plan.sectors - 1, &empty)?;
     device.write_sector(0, &empty)?;
     device.flush()?;
-    plan.visit(|lba, sector| device.write_sector(lba, sector))?;
+    for lba in [1, plan.sectors - 1, 0] {
+        let mut actual = [0; 512];
+        device.read_sector(lba, &mut actual)?;
+        if actual != empty {
+            return Err("Partition header invalidation readback mismatch");
+        }
+    }
+    progress(InstallProgress::WritingContents);
+    let mut written = 0u64;
+    plan.visit(|lba, sector| {
+        device.write_sector(lba, sector)?;
+        written += 1;
+        if written % 256 == 0 {
+            progress(InstallProgress::ContentsWritten(written));
+        }
+        Ok(())
+    })?;
     device.flush()?;
+    progress(InstallProgress::VerifyingContents);
+    let mut verified = 0u64;
     plan.visit(|lba, expected| {
         let mut actual = [0; 512];
         device.read_sector(lba, &mut actual)?;
         if &actual != expected {
             return Err("Installation readback mismatch");
         }
+        verified += 1;
+        if verified % 256 == 0 {
+            progress(InstallProgress::ContentsVerified(verified));
+        }
         Ok(())
     })?;
+    progress(InstallProgress::PublishingPartitionHeaders);
     let table_crc = crc(&plan.partition_table());
     let backup = plan.gpt_header(true, table_crc);
     let primary = plan.gpt_header(false, table_crc);
@@ -646,6 +706,7 @@ fn install<D: BlockDevice>(device: &mut D, plan: &InstallPlan<'_>) -> Result<(),
     mbr[510..].copy_from_slice(&[0x55, 0xaa]);
     device.write_sector(0, &mbr)?;
     device.flush()?;
+    progress(InstallProgress::VerifyingPartitionHeaders);
     for (lba, expected) in [(0, &mbr), (1, &primary), (plan.sectors - 1, &backup)] {
         let mut actual = [0; 512];
         device.read_sector(lba, &mut actual)?;

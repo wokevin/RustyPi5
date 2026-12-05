@@ -7,6 +7,9 @@
 //! GGUF tensor rows can also be read from a caller-provided random-access source.
 //! These primitives are not a complete model loader or inference runtime.
 
+#[path = "sentencepiece.rs"]
+pub mod sentencepiece;
+
 const BLOCK_ELEMENTS: usize = 32;
 
 /// The supported GGML block layouts.

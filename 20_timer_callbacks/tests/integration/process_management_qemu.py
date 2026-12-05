@@ -99,7 +99,9 @@ def run(qemu, firmware, image, stop_command):
                 return wait_for(expected, start)
 
             listing = send_line("ps", prompt)
-            assert "1   RUNNING 1 user-shell\r\n" in listing, listing
+            assert "Tracked process tree (parent not tracked):\r\n" in listing, listing
+            assert "PID PPID UID  STATE   CPU PROCESS\r\n" in listing, listing
+            assert "1   -    1000 RUNNING 1 user-shell\r\n" in listing, listing
             assert "No such process." in send_line("kill 2", prompt)
             assert "Usage: kill <pid>" in send_line("kill", prompt)
 

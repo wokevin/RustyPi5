@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -162,7 +163,7 @@ def inject_copy_on_write(image, content, committed):
         first = 11
         last = total_blocks
         for index, (kind, block, size) in enumerate(records):
-            if kind != 2 or not size or index == inode:
+            if kind not in (2, 3) or not size or index == inode:
                 continue
             if index < inode:
                 first = max(first, block + (size + 4095) // 4096)
@@ -341,16 +342,36 @@ def main():
         shutil.copyfile(args.qemu.parent / "share" / "edk2-i386-vars.fd", variables)
         original = checksum_boot(image)
         with run(args.qemu, image, variables) as command:
+            help_output = command("help")
+            help_text = help_output.split(b"Commands:\r\n", 1)[1].split(PROMPT, 1)[0]
+            help_lines = help_text.splitlines()
+            assert help_lines and all(line.startswith(b"  ") and line[13:15] == b"  "
+                                      and line[15:].strip() for line in help_lines), help_text
+            entries = {line[2:13].rstrip(): line[15:] for line in help_lines}
+            assert len(entries) == len(help_lines), help_text
+            assert set(entries) == {b"help", b"ps", b"kill", b"echo", b"clear", b"exit",
+                                    b"pwd", b"ls", b"cd", b"cat", b"mkdir", b"mkfile", b"writefile",
+                                    b"rm", b"rmdir", b"truncate", b"mv", b"bin", b"restore", b"purge",
+                                    b"removedir", b"recycle", b"recycle-dir", b"script", b"run", b"path",
+                                    b"agent", b"date", b"net status", b"udp"}, help_text
+            assert entries[b"pwd"] == b"Print Working Directory: show current directory"
+            assert entries[b"removedir"].startswith(b"Permanently delete an empty directory")
+            assert entries[b"purge"].startswith(b"Permanently delete a recycled entry")
+            assert b"append" not in help_text and b"unlink" not in help_text, help_text
+            assert b"demo" not in help_text.lower(), help_text
             assert b"/home/usera" in command("pwd")
             result = command("mkdir folder1")
             assert b"filesystem:" not in result, result
             assert b"folder1/" in command("ls")
             assert b"already exists" in command("mkdir folder1")
             assert b"Path unavailable" in command("mkdir /etc/denied")
-            assert b"Invalid directory path" in command("mkdir new folder")
+            assert b"Shell paths cannot contain spaces" in command("mkdir new folder")
             assert b"filesystem:" not in command("mkdir folder1/nested")
             assert b"nested/" in command("ls folder1")
             assert b"filesystem:" not in command("mkfile folder1/example.txt")
+            assert b"filesystem:" not in command("mv folder1/example.txt folder1/nested/example.txt")
+            assert b"filesystem:" not in command("mv folder1/nested/example.txt folder1/example.txt")
+            assert b"Path unavailable" in command("mv /system folder1/system")
             assert b"example.txt\r\n" in command("ls folder1")
             assert b"filesystem:" not in command("cat folder1/example.txt")
             result = command("writefile folder1/example.txt hello world")
@@ -364,7 +385,7 @@ def main():
             assert b"filesystem:" not in command("writefile folder1/example.txt " + "x" * 6144)
             assert command("cat folder1/example.txt").endswith(b"x" * 6144 + PROMPT)
             assert b"File content exceeds 6 KiB limit" in command("append folder1/example.txt y")
-            assert b"File content must be 1 to 6144 bytes" in command("writefile folder1/example.txt " + "y" * 6145)
+            assert b"File content exceeds 6 KiB limit" in command("writefile folder1/example.txt " + "y" * 6145)
             assert command("cat folder1/example.txt").endswith(b"x" * 6144 + PROMPT)
             assert b"Path unavailable" in command("writefile /README.txt denied")
             assert b"Input too long; command discarded" in command("writefile folder1/example.txt " + "z" * 8192)
@@ -377,9 +398,32 @@ def main():
             assert b"filesystem:" not in command("mkdir emptydir")
             assert b"filesystem:" not in command("rmdir emptydir")
             assert b"Path unavailable" in command("cat emptydir")
+            assert b"filesystem:" not in command("mkfile recycle-test")
+            assert b"filesystem:" not in command("writefile recycle-test saved")
+            assert b"Path unavailable" in command("recycle /README.txt")
+            assert b"filesystem:" not in command("rm recycle-test")
+            assert b"Path unavailable" in command("cat recycle-test")
+            listing = command("bin")
+            match = re.search(rb"(\d+) parent=\d+ recycle-test\r\n", listing)
+            assert match, listing
+            recycle_id = match.group(1).decode("ascii")
+            assert b"filesystem:" not in command("restore " + recycle_id)
+            assert command("cat recycle-test").endswith(b"saved" + PROMPT)
+            assert b"filesystem:" not in command("recycle recycle-test")
+            assert b"filesystem:" not in command("purge " + recycle_id)
+            assert b"Path unavailable" in command("restore " + recycle_id)
+            assert b"filesystem:" not in command("mkfile truncate-test")
+            assert b"filesystem:" not in command("writefile truncate-test " + "t" * 6144)
+            assert b"Path unavailable" in command("truncate /README.txt")
+            assert b"Usage:" in command("truncate")
+            assert b"filesystem:" not in command("truncate truncate-test")
+            assert command("cat truncate-test").endswith(PROMPT)
+            assert b"filesystem:" not in command("writefile truncate-test reused")
+            assert command("cat truncate-test").endswith(b"reused" + PROMPT)
+            assert b"filesystem:" not in command("unlink truncate-test")
             assert b"filesystem:" not in command("mkfile multi-delete")
             assert b"filesystem:" not in command("writefile multi-delete " + "d" * 6144)
-            assert b"filesystem:" not in command("rm multi-delete")
+            assert b"filesystem:" not in command("unlink multi-delete")
             assert b"Path unavailable" in command("cat multi-delete")
             assert b"filesystem:" not in command("mkfile recovery-delete")
             assert b"filesystem:" not in command("writefile recovery-delete " + "r" * 6144)

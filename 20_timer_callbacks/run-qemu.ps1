@@ -5,8 +5,8 @@
     Uses bsp_qemu_x86 and the existing UEFI shim. Python 3 is required.
     By default, creates and reuses a disposable test disk under target, with
     persistent guest writes and isolated build output, firmware and logs.
-    Journal-enabled disks support file and directory creation and deletion, and
-    writefile/append with a 6 KiB final file limit.
+    Journal-enabled disks support file and directory creation and deletion,
+    truncate, and writefile/append with a 6 KiB final file limit.
     -UseExistingDisk instead uses rustypi5.img with QEMU snapshot protection.
     -CreateDisk refuses an existing image.
     Defaults to four virtual CPUs: the detected boot CPU is reserved for kernel
