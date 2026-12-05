@@ -2,10 +2,6 @@
 
 [![RPi 3 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml) [![RPi 4 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml) [![Unit tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml) [![Integration tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml) ![](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)
 
-<br/>
-
-<img src="doc/header.jpg" height="372"> <img src="doc/minipush_demo_frontpage.gif" height="372">
-
 ## About RustyPi5
 
 RustyPi5 is a personal operating-system development playground written primarily in Rust. It
@@ -45,10 +41,10 @@ a passing build for one is not evidence that another target has the same runtime
 
 ## Repository map
 
-- [`20_timer_callbacks`](20_timer_callbacks/TIMER_CALLBACKS.md) contains the active RustyPi5 demo,
-  kernel, AI crates, host tools, and detailed status/testing documentation.
-- The numbered tutorial directories and [`X1_JTAG_boot`](X1_JTAG_boot/README.md) preserve the
-  inherited tutorial series and its examples.
+- [`20_timer_callbacks`](20_timer_callbacks/TIMER_CALLBACKS.md) is the repository's only numbered
+  top-level directory; it contains the active RustyPi5 demo, kernel, AI crates, host tools, and
+  detailed status/testing documentation.
+- [`X1_JTAG_boot`](X1_JTAG_boot/README.md) is a separate inherited tutorial extra.
 - [`docker`](docker/DOCKER_CONTAINERS.md) documents the container tooling used by the legacy
   tutorial workflow.
 - Use [Visual Studio Code](https://code.visualstudio.com) with [Rust Analyzer](https://rust-analyzer.github.io)
@@ -57,8 +53,8 @@ a passing build for one is not evidence that another target has the same runtime
 ## 🛠 System requirements and quick start
 
 For the active QEMU demo, use a supported Rust toolchain, Python 3, and QEMU. The host test suite
-supports Windows and Linux. Docker and the original toolchain described below apply to the inherited
-tutorial workflows; they are not required to launch the default QEMU demo.
+supports Windows and Linux. Docker is optional and is only relevant to the inherited tutorial
+toolchain workflows.
 
 ### 🚀 Run the QEMU demo and host tests
 
@@ -86,43 +82,16 @@ python -B tools\run_test_suite.py integration
 python -B tools\run_test_suite.py regression
 ```
 
-The host test dispatcher supports Windows and Linux. Some target-specific builds and legacy tutorial
-tools have additional requirements; see their detailed documentation. The `python utils/devtool.py
-diff` documentation generator uses PowerShell on Windows and Bash elsewhere, and requires GNU `diff`
-on PATH.
+The host test dispatcher supports Windows and Linux. Some target-specific builds have additional
+requirements; see their detailed documentation.
 
 [docker group]: https://docs.docker.com/engine/install/linux-postinstall/
 [Rust Analyzer extension]: https://marketplace.visualstudio.com/items?itemName=matklad.rust-analyzer
 
-### 🧰 Legacy tutorial toolchain
-
-The original tutorial series uses Rust cross-compilation together with tools such as QEMU,
-Minipush, OpenOCD and GDB. Docker containers for that inherited workflow are documented in the
-[`docker`](docker/DOCKER_CONTAINERS.md) directory. These instructions describe the tutorial lineage;
-they are not prerequisites for the QEMU demo quick start above.
-
-[install_docker]: https://docs.docker.com/engine/install/#server
-
-## 📟 Inherited tutorial: USB serial output
-
-The following wiring and boot notes belong to the inherited Raspberry Pi 3/4 tutorial path. They do
-not describe the separate experimental Pi 5 installer workflow documented in
-[`FILESYSTEM.md`](20_timer_callbacks/FILESYSTEM.md).
-
-- You can find USB-to-serial cables that should work right away at [\[1\]] [\[2\]], but many others
-  will work too. Ideally, your cable is based on the `CP2102` chip.
-- You connect it to `GND` and GPIO pins `14/15` as shown below.
-- [Tutorial 5](05_drivers_gpio_uart) is the first where you can use it. Check it out for
-  instructions on how to prepare the SD card to boot your self-made kernel from it.
-- Starting with [tutorial 6](06_uart_chainloader), booting kernels on your Raspberry is getting
-  _really_ comfortable. In this tutorial, a so-called `chainloader` is developed, which will be the
-  last file you need to manually copy on the SD card for a while. It will enable you to load the
-  tutorial kernels during boot on demand over `UART`.
-
-![UART wiring diagram](doc/wiring.png)
-
-[\[1\]]: https://www.amazon.de/dp/B0757FQ5CX/ref=cm_sw_r_tw_dp_U_x_ozGRDbVTJAG4Q
-[\[2\]]: https://www.adafruit.com/product/954
+The original tutorial material, JTAG extra, and Docker setup are inherited content, not the active
+RustyPi5 quick-start path. The current top-level numbered directory is `20_timer_callbacks`;
+`X1_JTAG_boot` is a separate legacy extra. See the [Rust Embedded Raspberry Pi OS tutorials]
+repository for its original hardware and toolchain instructions.
 
 ## 🙌 Lineage and acknowledgements
 
