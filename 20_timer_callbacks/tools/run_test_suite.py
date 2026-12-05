@@ -26,9 +26,12 @@ def cargo_tests(*packages):
     run(command)
 
 
-def rust_tests(source, directory, env=None):
+def rust_tests(source, directory, env=None, cfg=(), extra_args=()):
     binary = directory / (source.stem + (".exe" if os.name == "nt" else ""))
-    run(["rustc", "--edition=2021", "--test", source, "-o", binary])
+    command = ["rustc", "--edition=2021", "--test"]
+    for value in cfg:
+        command.extend(["--cfg", value])
+    run([*command, *extra_args, source, "-o", binary])
     run([binary], env=env)
 
 
@@ -41,6 +44,7 @@ def unit(directory):
         "user_range_tests.rs", "write_journal_tests.rs",
     ]:
         rust_tests(PROJECT / "tests" / source, directory)
+    rust_tests(PROJECT / "tests" / "framebuffer_descender_tests.rs", directory, cfg=('feature="qemu"',))
     rust_tests(PROJECT / "ai" / "tests" / "agent_request_tests.rs", directory)
     for path, pattern in [(ROOT / "common" / "tests", "test_*.py"),
                           (ROOT / "tests", "test_devtool_tools.py"),
@@ -51,6 +55,15 @@ def unit(directory):
 
 def integration(directory):
     cargo_tests("rustypi5-installer")
+    run(["cargo", "build", "--locked", "-p", "model-format", "-p", "model-compute"])
+    model_env = os.environ.copy()
+    model_env["RUSTYPI5_TEST_PYTHON"] = sys.executable
+    dependencies = PROJECT / "target" / "debug"
+    rust_tests(PROJECT / "tests" / "integration" / "model_partition_tests.rs", directory,
+               env=model_env, cfg=('feature="pi5_nvme_model_partition_probe"',),
+               extra_args=("-L", f"dependency={dependencies / 'deps'}",
+                           "--extern", f"model_compute={dependencies / 'libmodel_compute.rlib'}",
+                           "--extern", f"model_format={dependencies / 'libmodel_format.rlib'}"))
     sys.path.insert(0, str(PROJECT / "tools"))
     import disk_image
 

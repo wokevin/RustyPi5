@@ -1293,6 +1293,28 @@ unsafe fn identify_nvme(
                     partition.last_lba
                 );
             }
+            #[cfg(feature = "pi5_nvme_model_partition_probe")]
+            {
+                let mut source = crate::filesystem::partition_model_source::PartitionModelSource::open(&mut reader)?;
+                let metadata = model_format::inspect(&mut source).map_err(|error| {
+                    crate::warn!("NVMe model partition metadata inspection failed: {:?}", error);
+                    "Model partition metadata inspection failed"
+                })?;
+                crate::info!(
+                    "NVMe model partition: name={:?}, architecture={:?}, tensors={}, entries={}, bytes={}",
+                    metadata.name(), metadata.architecture(), metadata.tensor_count,
+                    metadata.metadata_count, model_compute::ModelSource::len(&source)
+                );
+                let offset = model_format::inspect_tensors(&mut source, &metadata, |_| {})
+                    .map_err(|error| {
+                        crate::warn!("NVMe model partition tensor inspection failed: {:?}", error);
+                        "Model partition tensor inspection failed"
+                    })?;
+                if offset > model_compute::ModelSource::len(&source) {
+                    return Err("Model tensor data offset exceeds payload length");
+                }
+                crate::info!("Model tensor data starts at byte {}; weights and compatibility not validated; no inference performed", offset);
+            }
             #[cfg(feature = "pi5_nvme_filesystem_probe")]
             {
                 let filesystem = crate::filesystem::Filesystem::mount(&mut reader)?;

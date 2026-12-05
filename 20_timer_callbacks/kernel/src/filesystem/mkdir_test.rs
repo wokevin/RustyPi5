@@ -80,7 +80,11 @@ fn prepare_entry(
     }
     for index in 1..fs.count {
         let existing = fs.node(disk, index)?;
-        if existing.parent == parent && existing.name() == name {
+        if existing.kind > 0
+            && existing.kind < 3
+            && existing.parent == parent
+            && existing.name() == name
+        {
             return Err("Directory entry already exists");
         }
     }

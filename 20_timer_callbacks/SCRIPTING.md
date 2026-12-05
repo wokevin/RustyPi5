@@ -4,6 +4,10 @@ The QEMU x86 demo shell has a small C-style interpreter. It runs in the shell's
 existing ring-3 address space on a user-eligible CPU, not on reserved CPU 0.
 It is not a C compiler, a separate process, or an async executor.
 
+The QEMU framebuffer console uses 12-by-20-pixel character cells, including
+space for lowercase descenders and a gap between lines. Serial terminals use
+their own fonts and layout.
+
 ## Interactive scripts
 
 Type `script`, enter one line at each `script>` prompt, then enter `.end` on a
@@ -32,9 +36,9 @@ not rolled back. Script input itself must be at most 4096 bytes, with at most
 
 The QEMU x86 standard shell supports `agent add <text>` to append a request
 line, `agent review` to display the request, and `agent clear` to discard it.
-`agent ask <text>` explicitly reports inference unavailable and does not save
-the question; it cannot yet answer. There is no separate agent shell. Ordinary shell commands remain available
-between agent commands. Input is printable ASCII, limited to 2048 bytes total,
+`agent ask <text>` gives a canned response, reports inference unavailable, and
+does not save the question; it cannot yet answer. There is no separate agent
+shell. Ordinary shell commands remain available between agent commands. Input is printable ASCII, limited to 2048 bytes total,
 including two newline bytes per line; the standard shell input limit also
 applies. A rejected line leaves the request unchanged. Requests are session-only;
 clearing or leaving is not a guarantee of secure memory erasure.
@@ -96,8 +100,31 @@ cargo run --offline -p model-format --example inspect-model -- <path-to-gguf>
 The reader limits header and directory data to 64 MiB, one million metadata
 values and tensor descriptors, four nested arrays, 255-byte keys, 256-byte selected
 name and architecture fields, and 64-byte tensor names. It assumes little-endian
-GGUF v3. Model import, integrity verification, complete architecture and tensor
-validation, a tokenizer and inference runtime are still needed.
+GGUF v3. `model-format::inspect_llama` now provides a strict metadata gate for the
+`llama` architecture: it requires the hidden, feed-forward, block, head and context
+dimensions, RoPE base, RMS epsilon, and all three tokenizer arrays. It rejects
+inconsistent head dimensions and streams tokenizer entries in the same pass.
+`inspect_llama_tensors` then requires the core Llama tensor inventory, exact
+embedding/GQA/MLP shapes, F32/F16 norm vectors, and Q4_0/Q8_0 matrices; tied output
+embeddings are allowed. Unknown or extra tensor names are rejected by this initial
+profile. This checks descriptors only—not tensor extents, overlap, checksums, or
+weight contents—and no Llama inference runtime exists yet.
+
+The optional `model-format::inspect_tokenizer` path streams GGUF token strings,
+scores and token types by token ID, including from the existing partition source,
+without loading the entire vocabulary. It requires all three arrays to have equal,
+nonzero lengths and limits each UTF-8 token to 1024 bytes. Callbacks can have
+received entries before a later error; direct callback consumers must discard
+partial results. `model-compute::sentencepiece::VocabularyStorage` copies the
+arrays into caller-owned bounded slot and text buffers, and exposes entries only
+after complete validation. The unigram tokenizer can then encode text, prepending
+the `▁` marker and mapping ASCII spaces to that marker. Unicode normalization,
+byte fallback, special-token policy, and model-specific pre-tokenization remain
+unsupported, so this is not yet a complete production SentencePiece implementation
+or connected to `agent ask`. The tokenizer has no allocator dependency; callers
+also provide trie, normalization, DP, and output buffers. Host tests exercise
+bounded GGUF extraction through text tokenization, and the library is checked for
+the bare-metal ARM target.
 
 The `model-compute` library provides scalar matrix-vector multiplication for
 GGML Q4_0 and Q8_0 blocks, allocation-free RMS normalization with per-element
@@ -135,6 +162,36 @@ cargo check --offline -p model-compute --target aarch64-unknown-none-softfloat
 
 The ARM check is compilation only; the code has not been run on Pi hardware,
 and floating-point availability and performance there remain unverified.
+
+### Large model partition
+
+An experimental read-only GPT model partition bypasses the 128 MiB filesystem
+limit. Its first sector contains `RPI5MOD1`, an eight-byte little-endian payload
+length, and zero-filled reserved bytes; the exact GGUF payload begins in the
+next sector. The partition type is `60c8a9b5-d689-4bb5-b97a-356d59682d13`.
+The reader validates the GPT and partition length and streams bounded sequential
+or random reads, without allocating the whole model. It rejects missing or
+multiple model partitions. A failed read can modify a prefix of the caller's
+buffer; discard that buffer on failure. The underlying device must remain stable.
+
+To create a **new, non-bootable regular image** containing a model, and build the
+separate Pi probe, run from `20_timer_callbacks`:
+
+```powershell
+python -B .\tools\create_model_partition_image.py <model.gguf> <new-model.img>
+python -B .\tools\build_pi5_kernel.py --model-partition-probe
+```
+
+The builder never opens an existing output or physical drive for writing. It
+checks only the GGUF magic and version, not model validity or authenticity; an
+interrupted copy can leave a partial image. The Pi probe scans the NVMe namespace
+for this partition and inspects metadata and tensor descriptors after the existing
+read-only `READ NVME` confirmation. It does not mount a root session, perform
+inference, validate tensor data or verify model integrity. The generated image
+is not bootable, and there is **no installer or supported procedure yet to place
+it on the Pi's boot SSD**. Do not copy it onto a physical drive: the Pi NVMe
+path and firmware handoff remain unverified. The Pi probe has only been
+cross-built, not run on hardware. `agent ask` remains unconnected.
 
 ## Language
 

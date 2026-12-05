@@ -69,6 +69,27 @@ class Pi5KernelBuildTests(unittest.TestCase):
             self.assertEqual(cargo[cargo.index("--features") + 1], "bsp_rpi5,pi5_nvme_root")
             self.assertEqual((output / "rustypi5-pi5-root.bin").read_bytes(), b"root kernel")
 
+    def test_model_partition_probe_has_separate_output_and_feature(self):
+        with tempfile.TemporaryDirectory(prefix="pi5 model ") as directory:
+            project = Path(directory)
+            output = project / "target" / "pi5-model-partition-build"
+            elf = output / module.TARGET / "release" / "RustyPi5"
+            elf.parent.mkdir(parents=True)
+            elf.write_bytes(b"kernel elf")
+
+            def run_command(command, env=None):
+                if command[0] == "objcopy":
+                    Path(command[-1]).write_bytes(b"model probe kernel")
+
+            with mock.patch.object(module, "PROJECT", project), \
+                    mock.patch.object(module.shutil, "which", return_value="objcopy"), \
+                    mock.patch.object(module, "run", side_effect=run_command) as run, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(module.main(["--model-partition-probe"]), 0)
+            cargo = run.call_args_list[0].args[0]
+            self.assertEqual(cargo[cargo.index("--features") + 1], "bsp_rpi5,pi5_nvme_model_partition_probe")
+            self.assertEqual((output / "rustypi5-pi5-model-probe.bin").read_bytes(), b"model probe kernel")
+
     def test_missing_objcopy_fails_before_build(self):
         with mock.patch.object(module.shutil, "which", return_value=None), \
                 mock.patch.object(module, "run") as run, \

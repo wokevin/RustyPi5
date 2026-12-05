@@ -16,8 +16,9 @@ pub(crate) struct Transaction {
 /// Stage and flush a new extent, then prepare its journaled metadata updates.
 ///
 /// The caller must serialize this operation and commit the returned changes.
-/// The old extent is not reclaimed. Failure before commit leaves staged blocks
-/// unreferenced; a committed transaction may be replayed after an error.
+/// Nonempty replacement does not reclaim the old extent; empty replacement does.
+/// Failure before commit leaves staged blocks unreferenced; a committed
+/// transaction may be replayed after an error.
 pub(crate) fn prepare(
     fs: &Filesystem,
     disk: &mut impl SectorRead,
@@ -26,8 +27,8 @@ pub(crate) fn prepare(
     content: &[u8],
     user: Identity,
 ) -> Result<Transaction, &'static str> {
-    if content.is_empty() || content.len() > MAX_FILE_SIZE {
-        return Err("File content must be 1 to 6144 bytes");
+    if content.len() > MAX_FILE_SIZE {
+        return Err("File content exceeds 6 KiB limit");
     }
     let inode = fs.lookup(disk, cwd, path, user)?;
     let node = fs.authorized_node(disk, inode, user)?;
@@ -43,6 +44,58 @@ pub(crate) fn prepare(
     }
     if node.size > MAX_FILE_SIZE as u64 {
         return Err("File exceeds 6 KiB write limit");
+    }
+    if content.is_empty() {
+        let mut changes = [
+            Change {
+                sector: fs.start + 24 + inode as u64 / 4,
+                data: [0; 512],
+            },
+            Change {
+                sector: 0,
+                data: [0; 512],
+            },
+            Change {
+                sector: 0,
+                data: [0; 512],
+            },
+        ];
+        disk.read_sector(changes[0].sector, &mut changes[0].data)?;
+        let offset = inode as usize % 4 * 128;
+        let record = &mut changes[0].data[offset..offset + 128];
+        record[24..40].fill(0);
+        let checksum = !crc_update(!0, &record[..124]);
+        record[124..128].copy_from_slice(&checksum.to_le_bytes());
+        let mut count = 1;
+        if node.size != 0 {
+            let blocks = (node.size + 4095) / 4096;
+            for block in node.first..node.first + blocks {
+                let sector = fs.start + 16 + block / 4096;
+                let index = match changes[1..count]
+                    .iter()
+                    .position(|change| change.sector == sector)
+                {
+                    Some(index) => index + 1,
+                    None => {
+                        if count == changes.len() {
+                            return Err("Too many block bitmap sectors");
+                        }
+                        changes[count].sector = sector;
+                        disk.read_sector(sector, &mut changes[count].data)?;
+                        count += 1;
+                        count - 1
+                    }
+                };
+                let bit = block % 4096;
+                let byte = &mut changes[index].data[(bit / 8) as usize];
+                let mask = 1 << (bit % 8);
+                if *byte & mask == 0 {
+                    return Err("Referenced block is not allocated");
+                }
+                *byte &= !mask;
+            }
+        }
+        return Ok(Transaction { changes, count });
     }
 
     let needed = (content.len() as u64 + 4095) / 4096;

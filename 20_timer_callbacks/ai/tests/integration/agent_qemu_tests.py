@@ -28,12 +28,14 @@ def main():
         shutil.copyfile(args.qemu.parent / "share" / "edk2-i386-vars.fd", variables)
         with run(args.qemu, image, variables, rtc="2024-02-29T12:00:00") as command:
             assert b"2024-02-29T12:" in command("date")
-            assert b"agent      Collect and review" in command("help")
+            assert b"agent        Collect and review" in command("help")
             assert b"Usage: agent ask" in command("agent")
             assert b"Usage: agent ask" in command("agent nonsense")
             assert b"Usage: agent ask" in command("agent add")
             assert b"Usage: agent ask" in command("agent ask")
-            assert b"Agent unavailable: no model or inference runtime connected; question not saved." in command("agent ask hello")
+            result = command("agent ask who are you?")
+            assert b"I'm sorry Dave, I can't do that until I'm implemented.\r\n" in result
+            assert b"Agent unavailable: no model or inference runtime connected; question not saved." in result
             assert b"Request is empty." in command("agent review")
             assert b"no model connected" in command("agent add first request")
             assert b"hello" in command("echo hello")

@@ -1,12 +1,58 @@
-# Tutoriales de desarrollo de Sistemas Operativos en Rust con la Raspberry Pi
+# RustyPi5: entorno de desarrollo de sistemas operativos en Rust
 
-![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/BSP-RPi3/badge.svg) ![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/BSP-RPi4/badge.svg) ![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/Unit-Tests/badge.svg) ![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/Integration-Tests/badge.svg) ![](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)
+RustyPi5 es un proyecto personal de desarrollo de sistemas operativos, escrito principalmente en Rust. El repositorio conserva muchos tutoriales para Raspberry Pi, aunque el trabajo actual ya va más allá de esos tutoriales.
+
+## Estado actual del proyecto — 2026-12-05
+
+- **Demostración QEMU x86:** arranca un kernel y una shell propios, ejecuta código en ring 3 en una CPU secundaria apta y usa un disco GPT de pruebas desechable con un sistema de archivos de demostración con diario y recuperación. Consulta la [documentación del sistema de archivos](20_timer_callbacks/FILESYSTEM.md) y de [CPU y memoria](20_timer_callbacks/CPU-MEMORY.md).
+- **Base de IA:** incluye análisis acotado de metadatos y directorios GGUF v3, lectura en flujo de arrays del tokenizer, carga de vocabulario en buffers proporcionados por el llamador, tokenización experimental al estilo SentencePiece, primitivas de cálculo Q4_0/Q8_0 y validación de metadatos e inventario de tensores para Llama. **Aún no existe un runtime de inferencia: `agent ask` no puede responder; tampoco hay generación o compilación de código, instalación tras aprobación ni un espacio de trabajo de IA restringido por el sistema operativo.** Más información en el [estado de IA y la shell](20_timer_callbacks/SCRIPTING.md).
+- **Raspberry Pi 5:** existen sondeo NVMe experimental, lectura de solo lectura de una partición de modelos y código opcional del instalador. Esto todavía no constituye un proceso general de instalación o actualización validado. Consulta la [documentación del sistema de archivos y del instalador](20_timer_callbacks/FILESYSTEM.md).
+- **Pendiente:** aislamiento y planificación general de procesos, cargador de ejecutables general, actualizaciones seguras, aprobaciones vinculadas a artefactos y las protecciones obligatorias del sistema operativo necesarias para ejecutar complementos generados por IA. Consulta la [hoja de ruta de seguridad](20_timer_callbacks/SECURITY.md).
+
+La demostración QEMU, las compilaciones para Raspberry Pi y el instalador experimental son configuraciones distintas; que una compile no demuestra que las otras tengan las mismas capacidades en ejecución.
+
+## Inicio rápido
+
+Se necesitan Rust, Python 3 y QEMU. Instala las dependencias Python desde la raíz del repositorio:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+Después, entra en `20_timer_callbacks` e inicia la demostración QEMU:
+
+```powershell
+.\run-qemu.ps1
+```
+
+De forma predeterminada usa un disco de pruebas desechable dedicado. Para ejecutar los grupos de pruebas del host:
+
+```powershell
+python -B tools\run_test_suite.py unit
+python -B tools\run_test_suite.py integration
+python -B tools\run_test_suite.py regression
+```
+
+El dispatcher de pruebas del host funciona en Windows y Linux. Consulta la documentación correspondiente antes de seleccionar otro disco o utilizar el instalador experimental.
+
+## Origen y estructura del repositorio
+
+RustyPi5 deriva directamente del fork de [Rust Embedded: tutoriales de sistemas operativos para Raspberry Pi](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials). Esa serie reconoce como antecedente los [tutoriales bare-metal para RPi3 en C de Zoltan Baldaszti](https://github.com/bztsrc/raspi3-tutorial); los créditos del proyecto original se conservan en el archivo histórico que aparece más abajo.
+
+- `20_timer_callbacks`: demostración activa de RustyPi5, kernel, crates de IA, herramientas y documentación detallada.
+- Los directorios numerados de tutoriales y `X1_JTAG_boot`: material y ejemplos heredados del proyecto de origen.
+
+## Archivo: traducción de los tutoriales originales
+
+El contenido siguiente conserva la traducción del README de los tutoriales originales de Raspberry Pi. Sus referencias de plataformas y tutoriales son históricas y no describen el estado actual de RustyPi5.
+
+[![RPi 3 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml) [![RPi 4 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml) [![Unit tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml) [![Integration tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml) ![](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)
 
 <br/>
 
 <img src="doc/header.jpg" height="372"> <img src="doc/minipush_demo_frontpage.gif" height="372">
 
-## ℹ️ Introducción
+## ℹ️ Introducción original (contenido histórico)
 
 Esto es una serie de tutoriales para los desarrolladores aficionados a los Sistemas Operativos (OS) 
 que se están adentrando a la nueva arquitectura ARM de 64 bits [ARMv8-A

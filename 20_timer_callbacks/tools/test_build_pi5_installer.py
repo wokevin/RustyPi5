@@ -108,7 +108,7 @@ class PayloadValidationTests(unittest.TestCase):
             module.validate_kernel(path)
 
     def test_rejects_bad_kernel_header_fields(self):
-        for offset in (0, 8, 16, 24, 56):
+        for offset in (0, 4, 8, 16, 24, 32, 40, 48, 56, 60):
             data = bytearray(kernel_header())
             data[offset] ^= 1
             with tempfile.TemporaryDirectory() as directory:
@@ -116,6 +116,39 @@ class PayloadValidationTests(unittest.TestCase):
                 path.write_bytes(data)
                 with self.assertRaises(ValueError):
                     module.validate_kernel(path)
+        data = bytearray(kernel_header())
+        struct.pack_into("<Q", data, 16, 0x40000000)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.img"
+            path.write_bytes(data)
+            with self.assertRaises(ValueError):
+                module.validate_kernel(path)
+
+    def test_rejects_payloads_exceeding_installer_limits_before_build(self):
+        capacity = (131072 - (32 + 2 * 1024) - 2) * 512
+        module.validate_boot_capacity(capacity - 512, 512)
+        with self.assertRaises(ValueError):
+            module.validate_boot_capacity(capacity - 512, 513)
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            kernel = project / "kernel.bin"
+            kernel.write_bytes(kernel_header())
+            dtb = project / "pi5.dtb"
+            dtb.write_bytes(b"\xd0\x0d\xfe\xed" + (40).to_bytes(4, "big") + bytes(32))
+            dtb.write_bytes(dtb.read_bytes() + bytes(2 * 1024 * 1024))
+            with self.assertRaises(ValueError):
+                module.validate_device_tree(dtb)
+            dtb.write_bytes(b"\xd0\x0d\xfe\xed" + (40).to_bytes(4, "big") + bytes(32))
+            data = bytearray(kernel_header())
+            struct.pack_into("<Q", data, 16, 0x04000000)
+            kernel.write_bytes(data)
+            with kernel.open("r+b") as output:
+                output.truncate((131072 - (32 + 2 * 1024) - 2) * 512)
+            with mock.patch.object(module, "project_path", return_value=project), \
+                    mock.patch.object(module, "run") as run, \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(module.main(["--kernel", str(kernel), "--dtb", str(dtb)]), 1)
+                run.assert_not_called()
 
     def test_optional_sha256_pins(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -18,8 +18,9 @@ use crate::{
     bsp,
     console::interface::Write,
     user::{
-        SYS_APPEND, SYS_CAT, SYS_CD, SYS_LS, SYS_MKDIR, SYS_MKFILE, SYS_PWD, SYS_RM, SYS_RMDIR,
-        SYS_WRITE, SYS_WRITEFILE,
+        SYS_APPEND, SYS_BIN, SYS_CAT, SYS_CD, SYS_LS, SYS_MKDIR, SYS_MKFILE, SYS_MOVE, SYS_PURGE,
+        SYS_PWD, SYS_RECYCLE, SYS_RECYCLE_DIR, SYS_REMOVE_DIR, SYS_RESTORE, SYS_RM, SYS_RMDIR,
+        SYS_TRUNCATE, SYS_UNLINK, SYS_WRITE, SYS_WRITEFILE,
     },
 };
 
@@ -79,15 +80,47 @@ extern "C" {
 static WELCOME: [u8; 49] = *b"User A shell (ring 3, unprivileged). Type help.\r\n";
 #[link_section = ".user_data"]
 static PROMPT: [u8; 17] = *b"User A [ring 3]$ ";
-#[link_section = ".user_data"]
-static HELP: [u8; b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  ps         List demo processes\r\n  kill <pid> Stop a process (only PID 1 exists)\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n".len()] = *b"Commands:\r\n  help       List commands\r\n  id         Show current demo identity\r\n  ps         List demo processes\r\n  kill <pid> Stop a process (only PID 1 exists)\r\n  echo TEXT  Print text (no quoting or expansion)\r\n  clear      Clear an ANSI serial terminal (not the VM display yet)\r\n  exit       Stop this shell\r\npwd | ls [path] | cd [path] | cat <path> | mkdir <path> | mkfile <path>\r\nwritefile <path> <text>  Replace file contents\r\nappend <path> <text>     Append file contents\r\nrm <path>              Remove a regular file\r\nrmdir <path>           Remove an empty directory\r\n";
+macro_rules! help_text {
+    ($name:ident, $value:expr) => {
+        #[link_section = ".user_data"]
+        static $name: [u8; $value.len()] = *$value;
+    };
+}
+help_text!(HELP, b"Commands:\r\n\
+  \x20\x20help         List commands\r\n\
+  \x20\x20ps           Show tracked process tree and details\r\n\
+  \x20\x20kill         Stop a process: kill <pid> (only PID 1 exists)\r\n\
+  \x20\x20echo         Print text: echo TEXT (no quoting or expansion)\r\n\
+  \x20\x20clear        Clear serial terminal (not the VM display)\r\n\
+  \x20\x20exit         Stop this shell\r\n\
+  \x20\x20pwd          Print Working Directory: show current directory\r\n\
+  \x20\x20ls           List entries: ls [path]\r\n\
+  \x20\x20cd           Change directory: cd [path]\r\n\
+  \x20\x20cat          Show file contents: cat <path>\r\n\
+  \x20\x20mkdir        Create a directory: mkdir <path>\r\n\
+  \x20\x20mkfile       Create an empty file: mkfile <path>\r\n\
+  \x20\x20writefile    Replace file contents: writefile <path> <text>\r\n\
+  \x20\x20rm           Recycle a file: rm <path>\r\n\
+  \x20\x20rmdir        Recycle an empty directory: rmdir <path>\r\n");
 #[cfg(feature = "bsp_qemu_x86")]
-#[link_section = ".user_data"]
-static SCRIPT_HELP: [u8; b"script | run <file> | path [directories]\r\n".len()] =
-    *b"script | run <file> | path [directories]\r\n";
+help_text!(TRUNCATE_HELP, b"\
+  \x20\x20truncate     Empty a file: truncate <path>\r\n\
+  \x20\x20mv           Move without overwrite: mv <source> <destination>\r\n\
+  \x20\x20bin          List recycled entries\r\n\
+  \x20\x20restore      Restore an entry: restore <id>\r\n\
+  \x20\x20purge        Permanently delete a recycled entry: purge <id>\r\n\
+  \x20\x20removedir    Permanently delete an empty directory: removedir <path>\r\n\
+  \x20\x20recycle      Alias for rm: recycle <path>\r\n\
+  \x20\x20recycle-dir  Alias for rmdir: recycle-dir <path>\r\n");
 #[cfg(feature = "bsp_qemu_x86")]
-#[link_section = ".user_data"]
-static AGENT_HELP: [u8; b"agent      Collect and review an agent request (prototype)\r\ndate       Show the QEMU UTC clock\r\n".len()] = *b"agent      Collect and review an agent request (prototype)\r\ndate       Show the QEMU UTC clock\r\n";
+help_text!(SCRIPT_HELP, b"\
+  \x20\x20script       Enter an interactive script\r\n\
+  \x20\x20run          Run a script: run <file>\r\n\
+  \x20\x20path         Show or set script search path: path [directories]\r\n");
+#[cfg(feature = "bsp_qemu_x86")]
+help_text!(AGENT_HELP, b"\
+  \x20\x20agent        Collect and review an agent request (prototype)\r\n\
+  \x20\x20date         Show the QEMU UTC clock\r\n");
 #[link_section = ".user_data"]
 static ID: [u8; 43] = *b"uid=1000(User A) euid=1000(User A) ring=3\r\n";
 #[link_section = ".user_data"]
@@ -479,7 +512,7 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
             }
         },
         #[cfg(feature = "bsp_qemu_x86")]
-        SYS_WRITEFILE | SYS_APPEND => {
+        SYS_WRITEFILE | SYS_APPEND | SYS_MOVE => {
             if second > 6272 || !user_range_readable(first, second) {
                 crate::warn!("Rejected invalid file-write command buffer");
                 usize::MAX
@@ -490,7 +523,9 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
             }
         }
         #[cfg(feature = "bsp_qemu_x86")]
-        SYS_LS..=SYS_CAT | SYS_MKDIR | SYS_MKFILE | SYS_RM | SYS_RMDIR => {
+        SYS_LS..=SYS_CAT | SYS_MKDIR | SYS_MKFILE | SYS_RM | SYS_RMDIR | SYS_TRUNCATE
+        | SYS_RECYCLE | SYS_RECYCLE_DIR | SYS_BIN | SYS_RESTORE | SYS_PURGE | SYS_UNLINK
+        | SYS_REMOVE_DIR => {
             if second > 127 || !user_range_readable(first, second) {
                 crate::warn!("Rejected invalid filesystem syscall path buffer");
                 usize::MAX
@@ -507,42 +542,47 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
 
 #[cfg(feature = "bsp_qemu_x86")]
 fn list_processes() {
-    for byte in b"PID STATE   CPU COMMAND\r\n" {
+    for byte in b"Tracked process tree (parent not tracked):\r\nPID PPID UID  STATE   CPU PROCESS\r\n" {
         bsp::console::UART.write_char(*byte as char);
     }
-    for byte in b"1   " {
+    print_process_number(SHELL_PROCESS_PID);
+    for byte in b"   -    " {
         bsp::console::UART.write_char(*byte as char);
     }
+    print_process_number(crate::filesystem::shell::USER.uid as usize);
+    bsp::console::UART.write_char(' ');
     let state = match SHELL_PROCESS_STATE.load(Ordering::Acquire) {
         PROCESS_RUNNING => b"RUNNING " as &[u8],
         PROCESS_STOPPED => b"STOPPED ",
-        _ => b"STARTING",
+        _ => b"STARTING ",
     };
     for byte in state {
         bsp::console::UART.write_char(*byte as char);
     }
     let cpu = SHELL_CPU.load(Ordering::Acquire);
-    let mut digits = [0u8; 20];
-    let mut length = 0;
-    let mut value = cpu;
-    if value == usize::MAX {
-        digits[0] = b'-';
-        length = 1;
+    if cpu == usize::MAX {
+        bsp::console::UART.write_char('-');
     } else {
-        loop {
-            digits[length] = b'0' + (value % 10) as u8;
-            length += 1;
-            value /= 10;
-            if value == 0 {
-                break;
-            }
-        }
-        digits[..length].reverse();
-    }
-    for byte in &digits[..length] {
-        bsp::console::UART.write_char(*byte as char);
+        print_process_number(cpu);
     }
     for byte in b" user-shell\r\n" {
+        bsp::console::UART.write_char(*byte as char);
+    }
+}
+
+#[cfg(feature = "bsp_qemu_x86")]
+fn print_process_number(mut value: usize) {
+    let mut digits = [0u8; 20];
+    let mut length = 0;
+    loop {
+        digits[length] = b'0' + (value % 10) as u8;
+        length += 1;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    for byte in digits[..length].iter().rev() {
         bsp::console::UART.write_char(*byte as char);
     }
 }
@@ -968,6 +1008,33 @@ extern "C" fn user_shell_entry() -> ! {
                 && line.add(5).read() == b'd'
             {
                 SYS_APPEND
+            } else if word == 8
+                && line.read() == b't'
+                && line.add(1).read() == b'r'
+                && line.add(2).read() == b'u'
+                && line.add(3).read() == b'n'
+                && line.add(4).read() == b'c'
+                && line.add(5).read() == b'a'
+                && line.add(6).read() == b't'
+                && line.add(7).read() == b'e'
+            {
+                SYS_TRUNCATE
+            } else if word == 3 && line.read() == b'b' && line.add(1).read() == b'i' && line.add(2).read() == b'n' {
+                SYS_BIN
+            } else if word == 7 && line.read() == b'r' && line.add(1).read() == b'e' && line.add(2).read() == b'c' && line.add(3).read() == b'y' && line.add(4).read() == b'c' && line.add(5).read() == b'l' && line.add(6).read() == b'e' {
+                SYS_RECYCLE
+            } else if word == 11 && line.read() == b'r' && line.add(1).read() == b'e' && line.add(2).read() == b'c' && line.add(3).read() == b'y' && line.add(4).read() == b'c' && line.add(5).read() == b'l' && line.add(6).read() == b'e' && line.add(7).read() == b'-' && line.add(8).read() == b'd' && line.add(9).read() == b'i' && line.add(10).read() == b'r' {
+                SYS_RECYCLE_DIR
+            } else if word == 7 && line.read() == b'r' && line.add(1).read() == b'e' && line.add(2).read() == b's' && line.add(3).read() == b't' && line.add(4).read() == b'o' && line.add(5).read() == b'r' && line.add(6).read() == b'e' {
+                SYS_RESTORE
+            } else if word == 5 && line.read() == b'p' && line.add(1).read() == b'u' && line.add(2).read() == b'r' && line.add(3).read() == b'g' && line.add(4).read() == b'e' {
+                SYS_PURGE
+            } else if word == 6 && line.read() == b'u' && line.add(1).read() == b'n' && line.add(2).read() == b'l' && line.add(3).read() == b'i' && line.add(4).read() == b'n' && line.add(5).read() == b'k' {
+                SYS_UNLINK
+            } else if word == 9 && line.read() == b'r' && line.add(1).read() == b'e' && line.add(2).read() == b'm' && line.add(3).read() == b'o' && line.add(4).read() == b'v' && line.add(5).read() == b'e' && line.add(6).read() == b'd' && line.add(7).read() == b'i' && line.add(8).read() == b'r' {
+                SYS_REMOVE_DIR
+            } else if word == 2 && line.read() == b'm' && line.add(1).read() == b'v' {
+                SYS_MOVE
             } else if word == 2 && line.read() == b'r' && line.add(1).read() == b'm' {
                 SYS_RM
             } else if word == 5
@@ -1002,6 +1069,10 @@ extern "C" fn user_shell_entry() -> ! {
                     user_print(core::ptr::addr_of!(HELP) as *const u8, HELP.len());
                     #[cfg(feature = "bsp_qemu_x86")]
                     {
+                        user_print(
+                            core::ptr::addr_of!(TRUNCATE_HELP) as *const u8,
+                            TRUNCATE_HELP.len(),
+                        );
                         user_print(
                             core::ptr::addr_of!(SCRIPT_HELP) as *const u8,
                             SCRIPT_HELP.len(),

@@ -56,10 +56,13 @@ and nested IRQ save/restore behavior on CPU 0. Current work is a diagnostic prob
 not USB processing or a task executor. This establishes the wake/defer mechanism
 that later device work and useful async scheduling can build on.
 
-The QEMU ring-3 demo tracks its one shell as PID 1. `ps` shows that process and
-its assigned CPU; `kill 1` and `exit` transition it to stopped and return the core
-to a ring-0 halt loop, including when termination is requested from the shell's
-syscall path. Other PIDs are rejected. This is not a general process table,
+The QEMU ring-3 shell is the only tracked process, PID 1. `ps` displays the
+tracked process tree with PID, parent PID, filesystem-session UID, lifecycle
+state, assigned CPU, and process name. Its parent is shown as `-` because no
+parent is tracked; the kernel is not presented as a process. `RUNNING` means
+started and not stopped, not a sampled CPU scheduling state. `kill 1` and `exit`
+transition the shell to stopped and return the core to a ring-0 halt loop. Other
+PIDs are rejected. This is not a general process table or multi-process tree,
 scheduler, asynchronous kill facility, or process-reclamation mechanism; in
 particular, the sole shell cannot issue a command while blocked waiting for input.
 

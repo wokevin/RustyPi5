@@ -76,9 +76,9 @@ pub fn run(session: &mut bsp::driver::NvmeDeviceSession<'_>) -> Result<(), &'sta
     }
     session.refresh_identity()?;
     let mut root = RootSession::mount(session)?;
-    libkernel::info!("NVMe root mounted; single demo user, not an authenticated login.");
+    libkernel::info!("NVMe root mounted; single user, not an authenticated login.");
     libkernel::info!(
-        "Commands: pwd, ls, cd, cat, mkdir, mkfile, writefile, append, rm, rmdir, help, exit"
+        "Commands: pwd, ls, cd, cat, mkdir, mkfile, writefile, truncate, mv, rm, rmdir, removedir, recycle, recycle-dir, bin, restore, purge, help, exit"
     );
     let mut input = [0; 8191];
     loop {
@@ -115,7 +115,26 @@ pub fn run(session: &mut bsp::driver::NvmeDeviceSession<'_>) -> Result<(), &'sta
         };
         match (command, args.is_empty()) {
             (b"help", true) => {
-                emit(b"pwd ls cd cat mkdir mkfile writefile append rm rmdir help exit\n")
+                emit(b"Commands:\n\
+  \x20\x20help         List commands\n\
+  \x20\x20pwd          Print Working Directory: show current directory\n\
+  \x20\x20ls           List entries: ls [path]\n\
+  \x20\x20cd           Change directory: cd [path]\n\
+  \x20\x20cat          Show file contents: cat <path>\n\
+  \x20\x20mkdir        Create a directory: mkdir <path>\n\
+  \x20\x20mkfile       Create an empty file: mkfile <path>\n\
+  \x20\x20writefile    Replace file contents: writefile <path> <text>\n\
+  \x20\x20truncate     Empty a file: truncate <path>\n\
+  \x20\x20mv           Move without overwrite: mv <source> <destination>\n\
+  \x20\x20rm           Recycle a file: rm <path>\n\
+  \x20\x20rmdir        Recycle an empty directory: rmdir <path>\n\
+  \x20\x20bin          List recycled entries\n\
+  \x20\x20restore      Restore an entry: restore <id>\n\
+  \x20\x20purge        Permanently delete a recycled entry: purge <id>\n\
+  \x20\x20removedir    Permanently delete an empty directory: removedir <path>\n\
+  \x20\x20recycle      Alias for rm: recycle <path>\n\
+  \x20\x20recycle-dir  Alias for rmdir: recycle-dir <path>\n\
+  \x20\x20exit         Leave the root console\n")
             }
             (b"exit", true) => return Ok(()),
             _ => {

@@ -1,12 +1,58 @@
-# Rust 开发树莓派操作系统教程
+# RustyPi5：Rust 操作系统开发项目
 
-![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/BSP-RPi3/badge.svg) ![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/BSP-RPi4/badge.svg) ![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/Unit-Tests/badge.svg) ![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/Integration-Tests/badge.svg) ![](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)
+RustyPi5 是一个以 Rust 为主的个人操作系统开发项目。仓库保留了大量树莓派教程代码，但当前开发重点已超出原教程范围。
+
+## 当前项目状态 — 2026-12-05
+
+- **QEMU x86 演示：** 可启动自定义内核与 shell，在符合条件的辅助 CPU 上运行 ring 3 代码，并使用基于 GPT 的临时测试磁盘和带日志恢复的演示文件系统。详情见[文件系统说明](20_timer_callbacks/FILESYSTEM.md)和[CPU/内存说明](20_timer_callbacks/CPU-MEMORY.md)。
+- **AI 基础：** 已有受限的 GGUF v3 元数据和张量目录解析、流式 tokenizer 数组读取、由调用方提供缓冲区的词表加载、实验性的 SentencePiece 风格分词、Q4_0/Q8_0 计算原语，以及 Llama 元数据和张量目录兼容性检查。**目前没有模型推理运行时；`agent ask` 还不能回答问题，也没有代码生成、编译、审批后安装或受操作系统强制约束的 AI 工作区。**详情见[AI 与 shell 状态](20_timer_callbacks/SCRIPTING.md)。
+- **Raspberry Pi 5：** 有实验性的 NVMe 探测、只读模型分区读取路径和可选安装器代码；这还不是经过验证的通用安装或更新流程。详情见[文件系统与安装器说明](20_timer_callbacks/FILESYSTEM.md)。
+- **尚未实现：** 通用进程隔离与调度、通用可执行文件加载器、安全更新、与具体制品绑定的审批，以及运行 AI 生成插件所需的完整操作系统强制保护。见[安全路线图](20_timer_callbacks/SECURITY.md)。
+
+QEMU 演示、Raspberry Pi 构建和实验性安装器属于不同目标配置；某一配置构建通过，不代表其他目标具有相同的运行能力。
+
+## 快速开始
+
+需要 Rust、Python 3 和 QEMU。先在仓库根目录安装 Python 工具依赖：
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+然后进入 `20_timer_callbacks`，启动 QEMU 演示：
+
+```powershell
+.\run-qemu.ps1
+```
+
+默认使用专用的可丢弃测试磁盘。运行主机测试套件：
+
+```powershell
+python -B tools\run_test_suite.py unit
+python -B tools\run_test_suite.py integration
+python -B tools\run_test_suite.py regression
+```
+
+主机测试调度器支持 Windows 和 Linux。磁盘选择、安装器限制及各目标的具体要求请先查看对应文档。
+
+## 来源与仓库结构
+
+RustyPi5 直接 fork 自 [Rust Embedded 的 Raspberry Pi OS 教程仓库](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials)。该教程系列记载的更早起点是 Zoltan Baldaszti 的 [RPi3 裸机 C 教程](https://github.com/bztsrc/raspi3-tutorial)；原教程作者和致谢仍见下方保留的历史译文。
+
+- `20_timer_callbacks`：当前 RustyPi5 演示、内核、AI crate、主机工具和详细文档。
+- 编号教程目录及 `X1_JTAG_boot`：保留的上游教程内容和示例。
+
+## 原教程中文译文存档
+
+以下内容保留原 Raspberry Pi 教程 README 的中文翻译，用于查阅历史教程；其中的目标平台和教程说明不代表当前 RustyPi5 状态。
+
+[![RPi 3 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml) [![RPi 4 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml) [![Unit tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml) [![Integration tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml) ![](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)
 
 <br/>
 
 <img src="doc/header.jpg" height="379"> <img src="doc/minipush_demo_frontpage.gif" height="379">
 
-## ℹ️ 介绍
+## ℹ️ 原教程介绍（历史内容）
 
 该系列教程适用于 ARM64 位[ARMv8-A 架构]的业余操作系统开发者。该教程会从零开始，一步步地指导你如何开发一个[功能健全的]
 嵌入式操作系统的内核。包含了实现一般操作系统的任务，例如开发串口控制台，设置虚拟内存和处理硬件异常。

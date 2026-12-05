@@ -10,10 +10,11 @@ use crate::{
 };
 
 pub use crate::user::{
-    SYS_APPEND, SYS_CAT, SYS_CD, SYS_LS, SYS_MKDIR, SYS_MKFILE, SYS_PWD, SYS_RM, SYS_RMDIR,
-    SYS_WRITEFILE,
+    SYS_APPEND, SYS_BIN, SYS_CAT, SYS_CD, SYS_LS, SYS_MKDIR, SYS_MKFILE, SYS_MOVE, SYS_PURGE,
+    SYS_PWD, SYS_RECYCLE, SYS_RECYCLE_DIR, SYS_REMOVE_DIR, SYS_RESTORE, SYS_RM, SYS_RMDIR,
+    SYS_TRUNCATE, SYS_UNLINK, SYS_WRITEFILE,
 };
-const USER: Identity = Identity {
+pub(crate) const USER: Identity = Identity {
     uid: 1000,
     gid: 1000,
 };
@@ -230,17 +231,106 @@ pub fn execute(operation: u64, path: &[u8]) -> usize {
                 fs.count += 1;
                 Ok(())
             }
-            SYS_RM | SYS_RMDIR => {
+            SYS_UNLINK | SYS_REMOVE_DIR => {
                 if path.is_empty() {
-                    return Err(if operation == SYS_RM {
-                        "Usage: rm <path>"
-                    } else {
-                        "Usage: rmdir <path>"
-                    });
+                    return Err("Usage: unlink|removedir <path>");
                 }
                 disk.check_writable(fs.start)?;
+                let transaction = super::delete::prepare(
+                    fs,
+                    disk,
+                    *cwd,
+                    path,
+                    USER,
+                    operation == SYS_REMOVE_DIR,
+                )?;
+                if let Err(error) = disk.commit(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    &transaction.changes[..transaction.count],
+                ) {
+                    *valid = false;
+                    return Err(error);
+                }
+                Ok(())
+            }
+            SYS_BIN => {
+                if !path.is_empty() {
+                    return Err("Usage: bin");
+                }
+                super::recycle_bin::list(fs, disk, USER, emit)
+            }
+            SYS_RM | SYS_RMDIR | SYS_RECYCLE | SYS_RECYCLE_DIR | SYS_RESTORE => {
+                disk.check_writable(fs.start)?;
+                let change = if operation == SYS_RESTORE {
+                    super::recycle_bin::restore(
+                        fs,
+                        disk,
+                        super::recycle_bin::parse_id(path)?,
+                        USER,
+                    )?
+                } else {
+                    super::recycle_bin::recycle(
+                        fs,
+                        disk,
+                        *cwd,
+                        path,
+                        USER,
+                        operation == SYS_RECYCLE_DIR || operation == SYS_RMDIR,
+                    )?
+                };
+                if let Err(error) = disk.commit(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    core::slice::from_ref(&change),
+                ) {
+                    *valid = false;
+                    return Err(error);
+                }
+                Ok(())
+            }
+            SYS_PURGE => {
+                disk.check_writable(fs.start)?;
                 let transaction =
-                    super::delete::prepare(fs, disk, *cwd, path, USER, operation == SYS_RMDIR)?;
+                    super::recycle_bin::purge(fs, disk, super::recycle_bin::parse_id(path)?, USER)?;
+                if let Err(error) = disk.commit(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    &transaction.changes[..transaction.count],
+                ) {
+                    *valid = false;
+                    return Err(error);
+                }
+                Ok(())
+            }
+            SYS_MOVE => {
+                let separator = path
+                    .iter()
+                    .position(|byte| *byte == b' ')
+                    .ok_or("Usage: mv <source> <destination>")?;
+                let source = &path[..separator];
+                let destination = &path[separator + 1..];
+                if source.is_empty() || destination.is_empty() || destination.contains(&b' ') {
+                    return Err("Usage: mv <source> <destination>");
+                }
+                disk.check_writable(fs.start)?;
+                let change = super::move_entry::prepare(fs, disk, *cwd, source, destination, USER)?;
+                if let Err(error) = disk.commit(
+                    fs.start,
+                    fs.start + fs.blocks * 8,
+                    core::slice::from_ref(&change),
+                ) {
+                    *valid = false;
+                    return Err(error);
+                }
+                Ok(())
+            }
+            SYS_TRUNCATE => {
+                if path.is_empty() {
+                    return Err("Usage: truncate <path>");
+                }
+                disk.check_writable(fs.start)?;
+                let transaction = super::write_file::prepare(fs, disk, *cwd, path, &[], USER)?;
                 if let Err(error) = disk.commit(
                     fs.start,
                     fs.start + fs.blocks * 8,

@@ -5,7 +5,9 @@
 #[path = "../../kernel/src/filesystem.rs"]
 mod filesystem;
 
-use rustypi5_installer::{BlockDevice, DeviceIdentity, InstallIds, InstallPlan, PreparedInstall};
+use rustypi5_installer::{
+    BlockDevice, DeviceIdentity, InstallIds, InstallPlan, InstallProgress, PreparedInstall,
+};
 use std::collections::BTreeMap;
 
 const SECTORS: u64 = 133120 + 262144 + 2048;
@@ -32,6 +34,8 @@ struct MemoryDevice {
     fail_flush: Option<usize>,
     fail_read: Option<u64>,
     corrupt_read: Option<u64>,
+    corrupt_read_after_writes: Option<(u64, usize)>,
+    drop_write: Option<u64>,
     identity: DeviceIdentity,
     identity_reads: usize,
     change_identity: bool,
@@ -50,6 +54,8 @@ impl MemoryDevice {
             fail_flush: None,
             fail_read: None,
             corrupt_read: None,
+            corrupt_read_after_writes: None,
+            drop_write: None,
             identity: DeviceIdentity {
                 serial: *b"SERIAL-123\0\0\0\0\0\0\0\0\0\0",
                 namespace: 1,
@@ -91,7 +97,11 @@ impl BlockDevice for MemoryDevice {
             return Err("injected read failure");
         }
         *output = *self.data.get(&sector).unwrap_or(&[0; 512]);
-        if self.corrupt_read == Some(sector) {
+        if self.corrupt_read == Some(sector)
+            || self.corrupt_read_after_writes.map_or(false, |(lba, writes)| {
+                sector == lba && self.writes >= writes
+            })
+        {
             output[0] ^= 1;
         }
         Ok(())
@@ -104,7 +114,9 @@ impl BlockDevice for MemoryDevice {
             return Err("injected write failure");
         }
         self.writes += 1;
-        self.data.insert(sector, *data);
+        if self.drop_write != Some(sector) {
+            self.data.insert(sector, *data);
+        }
         Ok(())
     }
     fn flush(&mut self) -> Result<(), &'static str> {
@@ -291,9 +303,21 @@ fn installed_root_session_persists_file_operations_across_remounts() {
     install(&mut device, &kernel_payload(64)).unwrap();
     {
         let mut session = RootSession::mount(&mut device).unwrap();
+        for command in [b"mkdir".as_slice(), b"mkfile"] {
+            assert_eq!(
+                session.execute(command, b"two words", |_| {}),
+                Err("Shell paths cannot contain spaces")
+            );
+        }
         session.execute(b"mkdir", b"projects", |_| {}).unwrap();
+        session.execute(b"mv", b"/system projects/system", |_| {}).unwrap_err();
+        session.execute(b"recycle-dir", b"/system", |_| {}).unwrap_err();
         session.execute(b"cd", b"projects", |_| {}).unwrap();
         session.execute(b"mkfile", b"note", |_| {}).unwrap();
+        session.execute(b"mkdir", b"later", |_| {}).unwrap();
+        session.execute(b"mv", b"note later/note", |_| {}).unwrap();
+        session.execute(b"mv", b"later/note note", |_| {}).unwrap();
+        session.execute(b"removedir", b"later", |_| {}).unwrap();
         session
             .execute(b"writefile", b"note hello", |_| {})
             .unwrap();
@@ -309,7 +333,19 @@ fn installed_root_session_persists_file_operations_across_remounts() {
             .unwrap();
         assert_eq!(output, b"helloworld");
         session.execute(b"rm", b"projects/note", |_| {}).unwrap();
-        session.execute(b"rmdir", b"projects", |_| {}).unwrap();
+        output.clear();
+        session.execute(b"bin", b"", |bytes| output.extend_from_slice(bytes)).unwrap();
+        let id = output.split(|byte| *byte == b' ').next().unwrap().to_vec();
+        session.execute(b"restore", &id, |_| {}).unwrap();
+        session.execute(b"truncate", b"projects/note", |_| {}).unwrap();
+        output.clear();
+        session
+            .execute(b"cat", b"projects/note", |bytes| output.extend_from_slice(bytes))
+            .unwrap();
+        assert!(output.is_empty());
+        session.execute(b"writefile", b"projects/note again", |_| {}).unwrap();
+        session.execute(b"unlink", b"projects/note", |_| {}).unwrap();
+        session.execute(b"removedir", b"projects", |_| {}).unwrap();
     }
     let mut session = RootSession::mount(&mut device).unwrap();
     assert_eq!(
@@ -497,6 +533,108 @@ fn write_flush_and_readback_failures_stop_installation() {
         Err("Installation readback mismatch")
     );
     assert_eq!(device.data[&1], [0; 512]);
+}
+
+#[test]
+fn invalidation_readback_stops_before_writing_contents() {
+    let kernel = kernel_payload(600);
+    for lba in [0, 1, SECTORS - 1] {
+        let mut device = MemoryDevice::new();
+        device.data.insert(lba, [0xa5; 512]);
+        device.drop_write = Some(lba);
+        let mut events = Vec::new();
+        let result = PreparedInstall::new(&mut device, &kernel, DTB, ids())
+            .unwrap()
+            .confirm_and_install_with_progress("OVERWRITE SERIAL-123 1", |event| events.push(event));
+        assert_eq!(result, Err("Partition header invalidation readback mismatch"));
+        assert_eq!(events, [InstallProgress::InvalidatingPartitionHeaders]);
+        assert_eq!(device.writes, 3);
+        assert_eq!(device.flushes, 1);
+        assert_eq!(device.data[&lba], [0xa5; 512]);
+    }
+    for lba in [0, 1, SECTORS - 1] {
+        let mut device = MemoryDevice::new();
+        device.fail_read = Some(lba);
+        assert_eq!(install(&mut device, &kernel), Err("injected read failure"));
+        assert_eq!(device.writes, 3);
+    }
+}
+
+#[test]
+fn final_partition_publication_failures_never_report_success() {
+    let kernel = kernel_payload(600);
+    let mut baseline = MemoryDevice::new();
+    install(&mut baseline, &kernel).unwrap();
+    let total_writes = baseline.writes;
+    for lba in [0, 1, SECTORS - 1] {
+        let mut device = MemoryDevice::new();
+        device.corrupt_read_after_writes = Some((lba, total_writes));
+        assert_eq!(install(&mut device, &kernel), Err("Installation GPT readback mismatch"));
+        assert_eq!(device.flushes, 3);
+    }
+    for write in total_writes - 3..total_writes {
+        let mut device = MemoryDevice::new();
+        device.fail_write = Some(write);
+        assert_eq!(install(&mut device, &kernel), Err("injected write failure"));
+    }
+    let mut device = MemoryDevice::new();
+    device.fail_flush = Some(3);
+    assert_eq!(install(&mut device, &kernel), Err("injected flush failure"));
+}
+
+#[test]
+fn progress_tracks_completed_operations_and_stops_on_errors() {
+    use InstallProgress::*;
+    let kernel = kernel_payload(600);
+    let mut device = MemoryDevice::new();
+    let mut events = Vec::new();
+    PreparedInstall::new(&mut device, &kernel, DTB, ids())
+        .unwrap()
+        .confirm_and_install_with_progress("OVERWRITE SERIAL-123 1", |event| events.push(event))
+        .unwrap();
+    assert_eq!(events[0..2], [InvalidatingPartitionHeaders, WritingContents]);
+    let verifying = events.iter().position(|event| *event == VerifyingContents).unwrap();
+    let publishing = events.iter().position(|event| *event == PublishingPartitionHeaders).unwrap();
+    assert!(verifying > 2 && publishing > verifying + 1);
+    for (i, event) in events[2..verifying].iter().enumerate() {
+        assert_eq!(*event, ContentsWritten((i as u64 + 1) * 256));
+    }
+    for (i, event) in events[verifying + 1..publishing].iter().enumerate() {
+        assert_eq!(*event, ContentsVerified((i as u64 + 1) * 256));
+    }
+    assert_eq!(events.last(), Some(&VerifyingPartitionHeaders));
+
+    for (failure, expected, last) in [
+        (0, "injected write failure", InvalidatingPartitionHeaders),
+        (3 + 256, "injected write failure", ContentsWritten(256)),
+    ] {
+        let mut device = MemoryDevice::new();
+        device.fail_write = Some(failure);
+        let mut events = Vec::new();
+        assert_eq!(
+            PreparedInstall::new(&mut device, &kernel, DTB, ids()).unwrap()
+                .confirm_and_install_with_progress("OVERWRITE SERIAL-123 1", |event| events.push(event)),
+            Err(expected)
+        );
+        assert_eq!(events.last(), Some(&last));
+    }
+    let mut device = MemoryDevice::new();
+    device.corrupt_read = Some(2048);
+    let mut events = Vec::new();
+    assert_eq!(
+        PreparedInstall::new(&mut device, &kernel, DTB, ids()).unwrap()
+            .confirm_and_install_with_progress("OVERWRITE SERIAL-123 1", |event| events.push(event)),
+        Err("Installation readback mismatch")
+    );
+    assert!(!events.contains(&PublishingPartitionHeaders));
+    assert!(events.contains(&VerifyingContents));
+
+    let mut device = MemoryDevice::new();
+    let mut events = Vec::new();
+    assert!(PreparedInstall::new(&mut device, &kernel, DTB, ids()).unwrap()
+        .confirm_and_install_with_progress("cancel", |event| events.push(event)).is_err());
+    assert!(events.is_empty());
+    assert_eq!(device.writes, 0);
 }
 
 #[test]

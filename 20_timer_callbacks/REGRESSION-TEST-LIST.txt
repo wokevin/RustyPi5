@@ -42,6 +42,17 @@ ARM job and every portable integration matrix entry to succeed.
 
 MODEL FILE ACCESS AND COMPUTATION
 ---------------------------------
+20_timer_callbacks/tests/integration/model_partition_tests.rs:
+- large_model_partition_supports_metadata_and_bounded_streaming: parses and
+  reads a synthetic 140 MiB sparse payload, including cross-sector and EOF reads.
+- partition_validation_and_read_failures_are_reported: rejects duplicate or
+  malformed partitions and propagates sector errors.
+- created_model_image_is_readable_by_partition_adapter: builds a disposable GPT
+  image with the actual Python tool and reads its exact payload using the kernel
+  adapter. Missing: real model, physical Pi NVMe, concurrent mutation, power loss,
+  integrity validation, and inference.
+20_timer_callbacks/tests/test_model_partition_image.py: validates GPT and payload
+  bytes, refuses existing destinations and rejects invalid model/output inputs.
 20_timer_callbacks/tests/integration/filesystem_tests.rs, enabled with
 pi5_nvme_model_probe:
 - filesystem_model_source_inspects_and_computes_from_disk: reads a synthetic
@@ -133,6 +144,18 @@ HOST FILESYSTEM AND DISK SAFETY
   remain visible on remount.
 - mkfile_creates_private_empty_file_and_refuses_invalid_requests: file creation
   respects access and invalid-input rules.
+- filesystem_paths_with_spaces_support_persistent_binary_files: journal-backed
+  creation, permissions, binary data, remount and deletion for paths with spaces.
+- truncate_recovers_and_reclaims_both_bitmap_sectors: zero-length replacement,
+  access checks, journal replay, repeated truncation and reuse across a bitmap boundary.
+- journaled_move_supports_newer_parent_and_preserves_contents: no-overwrite and
+  permission checks, journal recovery and moving back after remount.
+- multi_inode_parent_cycles_are_rejected_after_mount_and_on_remount: parent
+  traversal is bounded for cycles with non-monotonic inode numbers.
+- recycle_bin_persists_restores_without_overwrite_and_purges: journal recovery,
+  hidden entries, ownership, collisions, restoration, and explicit purge.
+- recycled_directory_remains_recoverable_and_pins_parent: directory restore and
+  prevention of parent deletion while an entry is recycled.
 - file_write_allocates_replaces_checks_permissions_and_recovers: data replacement,
   authorization and journal recovery; prevents silent lost or unauthorized writes.
 - multi_block_allocation_updates_both_bitmap_sectors_at_boundary: allocation
@@ -285,8 +308,8 @@ HOST FILESYSTEM AND DISK SAFETY
   recovery persists across a host-file reopen.
 
 20_timer_callbacks/tests/integration/mkdir_qemu_tests.py: guest filesystem
-operations and simulated recovery on a disposable QEMU image. Why: checks the
-filesystem through the real QEMU shell, not just host-side helpers. Missing:
+operations including truncation and simulated recovery on a disposable QEMU image.
+Why: checks the filesystem through the real QEMU shell, not just host-side helpers. Missing:
 Pi hardware, real power cuts, and real-device write guarantees.
 
 PI 5 DEVICE DISCOVERY AND NVME
@@ -332,8 +355,9 @@ target/qemu-x86_64, not the default disposable launcher output. Missing: Pi 5
 hardware, general scheduling and arbitrary user programs.
 
 20_timer_callbacks/tests/integration/process_management_qemu.py: separately
-boots and tests ps, invalid PID, kill 1 and exit, and checks CPU 1 halts at
-ring 0. Why: a stopped status must correspond to user execution ending. Missing:
+boots and tests the ps tree's PID, untracked parent, UID, state, CPU and name,
+invalid PID, kill 1 and exit, and checks CPU 1 halts at ring 0. Why: the process
+view must reflect the tracked shell and stopping must end user execution. Missing:
 asynchronous cancellation while reading or executing, other PIDs, resource
 cleanup, multiple processes, restart and scheduler; these do not yet exist.
 
@@ -383,6 +407,11 @@ kernel/src/bsp/_x86/user_range.rs:
 20_timer_callbacks/kernel/tests/00_console_sanity.rs: QEMU serial RX/TX and
 counters. Why: broken console I/O makes diagnostics misleading. Missing: Pi 5
 PL011 IRQ ring-buffer overflow, real UART timing and physical serial hardware.
+20_timer_callbacks/tests/framebuffer_descender_tests.rs:
+- descenders_have_space_and_survive_line_scroll: renders lowercase glyphs into a
+  memory framebuffer, checks baseline, descender and blank-gap rows, and scrolls.
+  Why: prevent cropped descenders or lines overwriting them. Missing: visual
+  readability assessment and an actual QEMU framebuffer screenshot.
 20_timer_callbacks/kernel/tests/02_exception_sync_page_fault.rs: deliberately
 faults and expects the synchronous handler. Missing: complete fault taxonomy.
 20_timer_callbacks/kernel/tests/03_exception_restore_sanity.rs: nested exception

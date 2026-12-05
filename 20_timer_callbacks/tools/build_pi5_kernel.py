@@ -24,17 +24,25 @@ def run(command: list[str], env: dict[str, str] | None = None) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nvme-root", action="store_true", help="Build the experimental writable NVMe root console")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--nvme-root", action="store_true", help="Build the experimental writable NVMe root console")
+    mode.add_argument("--model-partition-probe", action="store_true", help="Build the read-only NVMe model partition probe")
     args = parser.parse_args(argv)
     try:
         objcopy = shutil.which("rust-objcopy") or shutil.which("llvm-objcopy")
         if objcopy is None:
             raise RuntimeError("neither rust-objcopy nor llvm-objcopy is available on PATH")
 
-        output = PROJECT / "target" / ("pi5-root-build" if args.nvme_root else "pi5-kernel-build")
+        if args.nvme_root:
+            directory, binary_name, features = "pi5-root-build", "rustypi5-pi5-root.bin", "bsp_rpi5,pi5_nvme_root"
+        elif args.model_partition_probe:
+            directory, binary_name, features = "pi5-model-partition-build", "rustypi5-pi5-model-probe.bin", "bsp_rpi5,pi5_nvme_model_partition_probe"
+        else:
+            directory, binary_name, features = "pi5-kernel-build", "rustypi5-pi5-kernel.bin", "bsp_rpi5"
+        output = PROJECT / "target" / directory
         elf = output / TARGET / "release" / "RustyPi5"
         patched = output / TARGET / "release" / "RustyPi5_ttabled"
-        binary = output / ("rustypi5-pi5-root.bin" if args.nvme_root else "rustypi5-pi5-kernel.bin")
+        binary = output / binary_name
         linker = PROJECT / "kernel" / "src" / "bsp" / "raspberrypi"
 
         env = os.environ.copy()
@@ -46,7 +54,6 @@ def main(argv: list[str] | None = None) -> int:
             "-C", f"link-arg=--library-path={linker}",
             "-C", "link-arg=--script=kernel.ld",
         ])
-        features = "bsp_rpi5,pi5_nvme_root" if args.nvme_root else "bsp_rpi5"
         run([
             "cargo", "rustc", "--manifest-path", "kernel/Cargo.toml",
             "--target", TARGET, "--no-default-features", "--features", features,

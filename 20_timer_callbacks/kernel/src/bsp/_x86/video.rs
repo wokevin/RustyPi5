@@ -154,7 +154,7 @@ pub(super) struct TextConsole {
 #[cfg(feature = "qemu")]
 impl TextConsole {
     const CELL_WIDTH: u32 = 12;
-    const CELL_HEIGHT: u32 = 16;
+    const CELL_HEIGHT: u32 = 20;
 
     pub(super) fn new() -> Result<Self, &'static str> {
         let info = framebuffer_info().ok_or("No GOP framebuffer; using serial only")?;
@@ -200,7 +200,7 @@ impl TextConsole {
                 for y in 0..Self::CELL_HEIGHT {
                     for x in 0..Self::CELL_WIDTH {
                         let lit =
-                            x < 10 && y < 14 && glyph[(y / 2) as usize] & (1 << (4 - x / 2)) != 0;
+                            x < 10 && y < 18 && glyph[(y / 2) as usize] & (1 << (4 - x / 2)) != 0;
                         let color = if lit { 0x00DD_DDDD } else { 0 };
                         self.pixel(
                             self.column * Self::CELL_WIDTH + x,
@@ -257,8 +257,16 @@ impl TextConsole {
 }
 
 #[cfg(feature = "qemu")]
-fn glyph(byte: u8) -> [u8; 7] {
+fn glyph(byte: u8) -> [u8; 9] {
     match byte {
+        b'g' => return [0, 0, 14, 17, 17, 17, 15, 1, 14],
+        b'j' => return [2, 0, 6, 2, 2, 2, 2, 18, 12],
+        b'p' => return [0, 0, 30, 17, 17, 17, 30, 16, 16],
+        b'q' => return [0, 0, 15, 17, 17, 17, 15, 1, 1],
+        b'y' => return [0, 0, 17, 17, 17, 17, 15, 1, 14],
+        _ => {}
+    }
+    let rows = match byte {
         b' ' => [0; 7],
         b'!' => [4, 4, 4, 4, 4, 0, 4],
         b'"' => [10, 10, 10, 0, 0, 0, 0],
@@ -330,17 +338,13 @@ fn glyph(byte: u8) -> [u8; 7] {
         b'd' => [1, 1, 15, 17, 17, 17, 15],
         b'e' => [0, 0, 14, 17, 31, 16, 14],
         b'f' => [6, 8, 8, 28, 8, 8, 8],
-        b'g' => [0, 15, 17, 17, 15, 1, 14],
         b'h' => [16, 16, 30, 17, 17, 17, 17],
         b'i' => [4, 0, 12, 4, 4, 4, 14],
-        b'j' => [2, 0, 6, 2, 2, 18, 12],
         b'k' => [16, 16, 18, 20, 24, 20, 18],
         b'l' => [12, 4, 4, 4, 4, 4, 14],
         b'm' => [0, 0, 26, 21, 21, 17, 17],
         b'n' => [0, 0, 30, 17, 17, 17, 17],
         b'o' => [0, 0, 14, 17, 17, 17, 14],
-        b'p' => [0, 30, 17, 17, 30, 16, 16],
-        b'q' => [0, 15, 17, 17, 15, 1, 1],
         b'r' => [0, 0, 22, 25, 16, 16, 16],
         b's' => [0, 0, 15, 16, 14, 1, 30],
         b't' => [8, 8, 28, 8, 8, 9, 6],
@@ -348,12 +352,12 @@ fn glyph(byte: u8) -> [u8; 7] {
         b'v' => [0, 0, 17, 17, 17, 10, 4],
         b'w' => [0, 0, 17, 17, 21, 21, 10],
         b'x' => [0, 0, 17, 10, 4, 10, 17],
-        b'y' => [0, 17, 17, 17, 15, 1, 14],
         b'z' => [0, 0, 31, 2, 4, 8, 31],
         b'{' => [2, 4, 4, 8, 4, 4, 2],
         b'|' => [4, 4, 4, 4, 4, 4, 4],
         b'}' => [8, 4, 4, 2, 4, 4, 8],
         b'~' => [0, 0, 8, 21, 2, 0, 0],
         _ => [14, 17, 1, 2, 4, 0, 4],
-    }
+    };
+    [rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], rows[6], 0, 0]
 }

@@ -30,6 +30,8 @@ pi5_nvme_root = ["pi5_nvme_device_access"]
 pi5_nvme_filesystem_probe = ["pi5_nvme_read_sector"]
 # Also inspect the metadata of /home/usera/model.gguf; no inference or writes.
 pi5_nvme_model_probe = ["pi5_nvme_filesystem_probe", "model-format", "model-compute"]
+# Inspect a dedicated read-only GPT model partition; no inference or writes.
+pi5_nvme_model_partition_probe = ["pi5_nvme_read_sector", "model-format", "model-compute"]
 
 # Enable QEMU-specific behavior; Pi 3/4 use the Raspberry Pi spin-table release path.
 # On x86_64, enable QEMU's legacy COM1 UART instead of the Hyper-V console stub.

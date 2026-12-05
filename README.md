@@ -1,132 +1,113 @@
-# Operating System development tutorials in Rust on the Raspberry Pi
+# RustyPi5 — Rust OS Development Playground
 
-![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/BSP-RPi3/badge.svg) ![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/BSP-RPi4/badge.svg) ![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/Unit-Tests/badge.svg) ![](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials/workflows/Integration-Tests/badge.svg) ![](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)
+[![RPi 3 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi3.yml) [![RPi 4 build](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/build_rpi4.yml) [![Unit tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_unit.yml) [![Integration tests](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml/badge.svg)](https://github.com/wokevin/RustyPi5/actions/workflows/test_integration.yml) ![](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)
 
 <br/>
 
 <img src="doc/header.jpg" height="372"> <img src="doc/minipush_demo_frontpage.gif" height="372">
 
-## ℹ️ Introduction
+## About RustyPi5
 
-This is a tutorial series for hobby OS developers who are new to ARM's 64 bit [ARMv8-A
-architecture]. The tutorials will give a guided, step-by-step tour of how to write a [monolithic]
-Operating System `kernel` for an `embedded system` from scratch. They cover implementation of common
-Operating Systems tasks, like writing to the serial console, setting up virtual memory and handling
-HW exceptions. All while leveraging `Rust`'s unique features to provide for safety and speed.
+RustyPi5 is a personal operating-system development playground written primarily in Rust. It
+retains an extensive Raspberry Pi tutorial codebase, but active work has moved beyond the original
+tutorial scope. The current focus is a QEMU x86 demo, experimental Raspberry Pi 5 storage/boot
+work, and an on-device AI foundation. This is a work in progress, not a general-purpose OS or a
+complete coding assistant.
 
-Have fun!
+The repository's **direct fork source** is the [Rust Embedded Raspberry Pi OS tutorials]
+repository. That tutorial lineage itself acknowledges its earlier starting point in Zoltan
+Baldaszti's [bare-metal RPi3 C tutorials]. The inherited tutorial material and its credits remain
+part of this repository; the status below describes RustyPi5 changes, not claims about the upstream
+project.
 
-_Best regards,<br>Andre ([@andre-richter])_
+## Current project status — 2026-12-05
 
-P.S.: For other languages, please look out for alternative README files. For example,
-[`README.CN.md`](README.CN.md) or [`README.ES.md`](README.ES.md). Many thanks to our
-[translators](#translations-of-this-repository) 🙌.
+- **QEMU x86 demo:** boots a custom kernel and shell, supports ring-3 execution on an eligible
+  secondary CPU, and provides a journaled demo filesystem on a disposable GPT disk. Filesystem
+  operations, CPU/memory behavior, and the test workflow are documented under
+  [`20_timer_callbacks`](20_timer_callbacks/FILESYSTEM.md).
+- **AI foundation:** bounded GGUF v3 metadata and tensor parsing, streamed tokenizer arrays,
+  caller-buffered vocabulary loading, experimental SentencePiece-style tokenization, scalar Q4_0
+  and Q8_0 compute primitives, and a Llama metadata/tensor-inventory compatibility gate exist.
+  This is not yet a model-backed inference runtime: `agent ask` cannot answer, and generation,
+  code compilation, approval-bound installation, and enforced assistant workspace restrictions
+  are not implemented. See [AI and shell status](20_timer_callbacks/SCRIPTING.md).
+- **Raspberry Pi 5:** experimental NVMe probing, a read-only model-partition path, and an opt-in
+  installer code path exist. They do not amount to a validated general Pi 5 installation/update
+  workflow. See [filesystem and installer details](20_timer_callbacks/FILESYSTEM.md).
+- **Not implemented:** general process isolation/scheduling, a general executable loader, secure
+  updates, artifact-bound approvals, and the complete OS-enforced protections required for running
+  generated add-ons. The detailed [security roadmap](20_timer_callbacks/SECURITY.md) distinguishes
+  existing demo behavior from future requirements.
 
-[ARMv8-A architecture]: https://developer.arm.com/products/architecture/cpu-architecture/a-profile/docs
-[monolithic]: https://en.wikipedia.org/wiki/Monolithic_kernel
-[@andre-richter]: https://github.com/andre-richter
+The QEMU demo, Raspberry Pi builds, and experimental installer are separate target configurations;
+a passing build for one is not evidence that another target has the same runtime capabilities.
 
-## 📑 Organization
+## Repository map
 
-- See [timer callbacks](20_timer_callbacks/TIMER_CALLBACKS.md) and
-  [container build tooling](docker/DOCKER_CONTAINERS.md) for directory-specific information.
-- Each tutorial contains a stand-alone, bootable `kernel` binary.
-- Each new tutorial extends the previous one.
-- Each tutorial `README` will have a short `tl;dr` section giving a brief overview of the additions,
-  and show the source code `diff` to the previous tutorial, so that you can conveniently inspect the
-  changes/additions.
-    - Some tutorials have a full-fledged, detailed text in addition to the `tl;dr` section. The
-      long-term plan is that all tutorials get a full text, but for now this is exclusive to
-      tutorials where I think that `tl;dr` and `diff` are not enough to get the idea.
-- The code written in these tutorials supports and runs on the **Raspberry Pi 3** and the
-  **Raspberry Pi 4**.
-  - Tutorials 1 till 5 are groundwork code which only makes sense to run in `QEMU`.
-  - Starting with [tutorial 5](05_drivers_gpio_uart), you can load and run the kernel on the real
-    Raspberrys and observe output over `UART`.
-- Although the Raspberry Pi 3 and 4 are the main target boards, the code is written in a modular
-  fashion which allows for easy porting to other CPU architectures and/or boards.
-  - I would really love if someone takes a shot at a **RISC-V** implementation!
-- For editing, I recommend [Visual Studio Code] with [Rust Analyzer].
-- In addition to the tutorial text, also check out the `make doc` command in each tutorial. It lets
-  you browse the extensively documented code in a convenient way.
+- [`20_timer_callbacks`](20_timer_callbacks/TIMER_CALLBACKS.md) contains the active RustyPi5 demo,
+  kernel, AI crates, host tools, and detailed status/testing documentation.
+- The numbered tutorial directories and [`X1_JTAG_boot`](X1_JTAG_boot/README.md) preserve the
+  inherited tutorial series and its examples.
+- [`docker`](docker/DOCKER_CONTAINERS.md) documents the container tooling used by the legacy
+  tutorial workflow.
+- Use [Visual Studio Code](https://code.visualstudio.com) with [Rust Analyzer](https://rust-analyzer.github.io)
+  if desired; the repository also includes command-line build and test tooling.
 
-### Output of `make doc`
+## 🛠 System requirements and quick start
 
-![make doc](doc/make_doc.png)
+For the active QEMU demo, use a supported Rust toolchain, Python 3, and QEMU. The host test suite
+supports Windows and Linux. Docker and the original toolchain described below apply to the inherited
+tutorial workflows; they are not required to launch the default QEMU demo.
 
-[Visual Studio Code]: https://code.visualstudio.com
-[Rust Analyzer]: https://rust-analyzer.github.io
+### 🚀 Run the QEMU demo and host tests
 
-## 🛠 System Requirements
+Install Rust using the repository's [rust-toolchain.toml](rust-toolchain.toml), Python 3 and QEMU.
+Install the host Python dependencies from the repository root (a virtual environment is recommended):
 
-The tutorials are primarily targeted at **Linux**-based distributions. Most stuff will also work on **macOS**, but this is only _experimental_.
+```powershell
+python -m pip install -r requirements.txt
+```
 
-### 🚀 The tl;dr Version
+From `20_timer_callbacks`, launch the demo:
 
-1. [Install Docker Engine][install_docker].
-1. (**Linux only**) Ensure your user account is in the [docker group].
-1. Prepare the `Rust` toolchain. Most of it will be handled on first use through the
-   [rust-toolchain.toml](rust-toolchain.toml) file. What's left for us to do is:
-   1. If you already have a version of Rust installed:
-      ```bash
-      cargo install cargo-binutils rustfilt
-      ```
+```powershell
+.\run-qemu.ps1
+```
 
-   1. If you need to install Rust from scratch:
-      ```bash
-      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+The launcher creates or reuses its dedicated disposable test disk by default. See
+[`FILESYSTEM.md`](20_timer_callbacks/FILESYSTEM.md) before selecting any non-default disk.
 
-      source $HOME/.cargo/env
-      cargo install cargo-binutils rustfilt
-      ```
+Run host test groups from `20_timer_callbacks`:
 
-1. In case you use `Visual Studio Code`, I strongly recommend installing the [Rust Analyzer extension].
-1. Install Python 3 and the host-tool dependencies from the repository root:
+```powershell
+python -B tools\run_test_suite.py unit
+python -B tools\run_test_suite.py integration
+python -B tools\run_test_suite.py regression
+```
 
-   ```bash
-   python3 -m pip install -r requirements.txt
-   ```
-
-   These provide ELF processing and serial support. Use a virtual environment
-   if your Python installation does not allow system-wide package installation.
-
-The `python3 utils/devtool.py diff` documentation generator uses PowerShell on
-Windows and Bash elsewhere. Both versions require GNU `diff` on PATH. On Windows,
-Git for Windows provides `diff.exe`; add its `usr/bin` directory to PATH if necessary.
-The scripts can also be run directly with the original and updated directory paths.
+The host test dispatcher supports Windows and Linux. Some target-specific builds and legacy tutorial
+tools have additional requirements; see their detailed documentation. The `python utils/devtool.py
+diff` documentation generator uses PowerShell on Windows and Bash elsewhere, and requires GNU `diff`
+on PATH.
 
 [docker group]: https://docs.docker.com/engine/install/linux-postinstall/
 [Rust Analyzer extension]: https://marketplace.visualstudio.com/items?itemName=matklad.rust-analyzer
 
-### 🧰 More Details: Eliminating Toolchain Hassle
+### 🧰 Legacy tutorial toolchain
 
-This series tries to put a strong focus on user friendliness. Therefore, efforts were made to
-eliminate the biggest painpoint in embedded development as much as possible: `Toolchain hassle`.
-
-Rust itself is already helping a lot in that regard, because it has built-in support for
-cross-compilation. All that we need for cross-compiling from an `x86` host to the Raspberry Pi's
-`AArch64` architecture will be automatically installed by `rustup`. However, besides the Rust
-compiler, we will use some more tools. Among others:
-
-- `QEMU` to emulate our kernel on the host system.
-- A self-made tool called `Minipush` to load a kernel onto the Raspberry Pi on-demand over `UART`.
-- `OpenOCD` and `GDB` for debugging on the target.
-
-There is a lot that can go wrong while installing and/or compiling the correct version of each tool
-on your host machine. For example, your distribution might not provide the latest version that is
-needed. Or you are missing some hard-to-get dependencies for the compilation of one of these tools.
-
-This is why we will make use of [Docker][install_docker] whenever possible. We are providing an
-accompanying container that has all the needed tools or dependencies pre-installed, and it gets
-pulled in automagically once it is needed. If you want to know more about Docker and peek at the
-provided container, please refer to the repository's [docker](docker) folder.
+The original tutorial series uses Rust cross-compilation together with tools such as QEMU,
+Minipush, OpenOCD and GDB. Docker containers for that inherited workflow are documented in the
+[`docker`](docker/DOCKER_CONTAINERS.md) directory. These instructions describe the tutorial lineage;
+they are not prerequisites for the QEMU demo quick start above.
 
 [install_docker]: https://docs.docker.com/engine/install/#server
 
-## 📟 USB Serial Output
+## 📟 Inherited tutorial: USB serial output
 
-Since the kernel developed in the tutorials runs on the real hardware, it is highly recommended to
-get a USB serial cable to get the full experience.
+The following wiring and boot notes belong to the inherited Raspberry Pi 3/4 tutorial path. They do
+not describe the separate experimental Pi 5 installer workflow documented in
+[`FILESYSTEM.md`](20_timer_callbacks/FILESYSTEM.md).
 
 - You can find USB-to-serial cables that should work right away at [\[1\]] [\[2\]], but many others
   will work too. Ideally, your cable is based on the `CP2102` chip.
@@ -143,20 +124,26 @@ get a USB serial cable to get the full experience.
 [\[1\]]: https://www.amazon.de/dp/B0757FQ5CX/ref=cm_sw_r_tw_dp_U_x_ozGRDbVTJAG4Q
 [\[2\]]: https://www.adafruit.com/product/954
 
-## 🙌 Acknowledgements
+## 🙌 Lineage and acknowledgements
 
-The original version of the tutorials started out as a fork of [Zoltan
-Baldaszti](https://github.com/bztsrc)'s awesome [tutorials on bare metal programming on
-RPi3](https://github.com/bztsrc/raspi3-tutorial) in `C`. Thanks for giving me a head start!
+This RustyPi5 repository is a fork of the [Rust Embedded Raspberry Pi OS tutorials]. That tutorial
+project credits
+[Andre Richter](https://github.com/andre-richter) and notes that its own original starting point
+was [Zoltan Baldaszti's bare-metal RPi3 tutorials in C](https://github.com/bztsrc/raspi3-tutorial).
+These links preserve both the direct fork source and the tutorial lineage that preceded it.
 
-### Translations of this repository
+[Rust Embedded Raspberry Pi OS tutorials]: https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials
+[bare-metal RPi3 C tutorials]: https://github.com/bztsrc/raspi3-tutorial
+
+### Inherited tutorial translations
+
+The Chinese and Spanish files preserve translations of the original tutorial README. Their notices
+at the top point readers to this English README for current RustyPi5 status.
 
  - **Chinese**
    - [@colachg] and [@readlnh].
-   - Need updating.
  - **Spanish**
-   -  [@zanezhub].
-   -  In the future there'll be tutorials translated to spanish.
+   - [@zanezhub].
 
 [@colachg]: https://github.com/colachg
 [@readlnh]: https://github.com/readlnh
