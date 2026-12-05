@@ -359,5 +359,7 @@ fn glyph(byte: u8) -> [u8; 9] {
         b'~' => [0, 0, 8, 21, 2, 0, 0],
         _ => [14, 17, 1, 2, 4, 0, 4],
     };
-    [rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], rows[6], 0, 0]
+    [
+        rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], rows[6], 0, 0,
+    ]
 }

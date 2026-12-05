@@ -1295,9 +1295,15 @@ unsafe fn identify_nvme(
             }
             #[cfg(feature = "pi5_nvme_model_partition_probe")]
             {
-                let mut source = crate::filesystem::partition_model_source::PartitionModelSource::open(&mut reader)?;
+                let mut source =
+                    crate::filesystem::partition_model_source::PartitionModelSource::open(
+                        &mut reader,
+                    )?;
                 let metadata = model_format::inspect(&mut source).map_err(|error| {
-                    crate::warn!("NVMe model partition metadata inspection failed: {:?}", error);
+                    crate::warn!(
+                        "NVMe model partition metadata inspection failed: {:?}",
+                        error
+                    );
                     "Model partition metadata inspection failed"
                 })?;
                 crate::info!(

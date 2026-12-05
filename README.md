@@ -85,6 +85,22 @@ python -B tools\run_test_suite.py regression
 The host test dispatcher supports Windows and Linux. Some target-specific builds have additional
 requirements; see their detailed documentation.
 
+### Branches and automatic merges
+
+Pushes to a branch run the repository's merge workflow, which immediately attempts to merge the
+pushed commit into `master` without waiting for CI. Existing push-triggered checks then run on
+`master`; their results do not currently block the merge. Set the repository Actions secret
+`AUTO_MERGE_TOKEN` to a fine-grained personal access token limited to this repository with
+Contents and Workflows read/write permissions. Never put the token in source or commit it. The
+account owning it must be allowed to push to `master`. Branch protection, an expired or missing
+token, merge conflicts, or disabled Actions can prevent the merge and are reported by the workflow.
+A future integration-test gate is not yet implemented.
+
+Create new branches from an up-to-date `master` so they contain the merge workflow. If a branch
+predates the workflow, merge `master` into it before pushing. For local tracking of `master` while
+pushing to the branch of the same name, set `push.default` to `current` in this repository and set
+the branch's upstream to `origin/master`.
+
 [docker group]: https://docs.docker.com/engine/install/linux-postinstall/
 [Rust Analyzer extension]: https://marketplace.visualstudio.com/items?itemName=matklad.rust-analyzer
 

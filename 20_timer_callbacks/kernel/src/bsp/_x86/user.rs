@@ -86,7 +86,9 @@ macro_rules! help_text {
         static $name: [u8; $value.len()] = *$value;
     };
 }
-help_text!(HELP, b"Commands:\r\n\
+help_text!(
+    HELP,
+    b"Commands:\r\n\
   \x20\x20help         List commands\r\n\
   \x20\x20ps           Show tracked process tree and details\r\n\
   \x20\x20kill         Stop a process: kill <pid> (only PID 1 exists)\r\n\
@@ -101,9 +103,12 @@ help_text!(HELP, b"Commands:\r\n\
   \x20\x20mkfile       Create an empty file: mkfile <path>\r\n\
   \x20\x20writefile    Replace file contents: writefile <path> <text>\r\n\
   \x20\x20rm           Recycle a file: rm <path>\r\n\
-  \x20\x20rmdir        Recycle an empty directory: rmdir <path>\r\n");
+  \x20\x20rmdir        Recycle an empty directory: rmdir <path>\r\n"
+);
 #[cfg(feature = "bsp_qemu_x86")]
-help_text!(TRUNCATE_HELP, b"\
+help_text!(
+    TRUNCATE_HELP,
+    b"\
   \x20\x20truncate     Empty a file: truncate <path>\r\n\
   \x20\x20mv           Move without overwrite: mv <source> <destination>\r\n\
   \x20\x20bin          List recycled entries\r\n\
@@ -111,16 +116,23 @@ help_text!(TRUNCATE_HELP, b"\
   \x20\x20purge        Permanently delete a recycled entry: purge <id>\r\n\
   \x20\x20removedir    Permanently delete an empty directory: removedir <path>\r\n\
   \x20\x20recycle      Alias for rm: recycle <path>\r\n\
-  \x20\x20recycle-dir  Alias for rmdir: recycle-dir <path>\r\n");
+  \x20\x20recycle-dir  Alias for rmdir: recycle-dir <path>\r\n"
+);
 #[cfg(feature = "bsp_qemu_x86")]
-help_text!(SCRIPT_HELP, b"\
+help_text!(
+    SCRIPT_HELP,
+    b"\
   \x20\x20script       Enter an interactive script\r\n\
   \x20\x20run          Run a script: run <file>\r\n\
-  \x20\x20path         Show or set script search path: path [directories]\r\n");
+  \x20\x20path         Show or set script search path: path [directories]\r\n"
+);
 #[cfg(feature = "bsp_qemu_x86")]
-help_text!(AGENT_HELP, b"\
+help_text!(
+    AGENT_HELP,
+    b"\
   \x20\x20agent        Collect and review an agent request (prototype)\r\n\
-  \x20\x20date         Show the QEMU UTC clock\r\n");
+  \x20\x20date         Show the QEMU UTC clock\r\n"
+);
 #[link_section = ".user_data"]
 static ID: [u8; 43] = *b"uid=1000(User A) euid=1000(User A) ring=3\r\n";
 #[link_section = ".user_data"]
@@ -523,8 +535,18 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
             }
         }
         #[cfg(feature = "bsp_qemu_x86")]
-        SYS_LS..=SYS_CAT | SYS_MKDIR | SYS_MKFILE | SYS_RM | SYS_RMDIR | SYS_TRUNCATE
-        | SYS_RECYCLE | SYS_RECYCLE_DIR | SYS_BIN | SYS_RESTORE | SYS_PURGE | SYS_UNLINK
+        SYS_LS..=SYS_CAT
+        | SYS_MKDIR
+        | SYS_MKFILE
+        | SYS_RM
+        | SYS_RMDIR
+        | SYS_TRUNCATE
+        | SYS_RECYCLE
+        | SYS_RECYCLE_DIR
+        | SYS_BIN
+        | SYS_RESTORE
+        | SYS_PURGE
+        | SYS_UNLINK
         | SYS_REMOVE_DIR => {
             if second > 127 || !user_range_readable(first, second) {
                 crate::warn!("Rejected invalid filesystem syscall path buffer");
@@ -542,7 +564,9 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
 
 #[cfg(feature = "bsp_qemu_x86")]
 fn list_processes() {
-    for byte in b"Tracked process tree (parent not tracked):\r\nPID PPID UID  STATE   CPU PROCESS\r\n" {
+    for byte in
+        b"Tracked process tree (parent not tracked):\r\nPID PPID UID  STATE   CPU PROCESS\r\n"
+    {
         bsp::console::UART.write_char(*byte as char);
     }
     print_process_number(SHELL_PROCESS_PID);
@@ -1019,19 +1043,74 @@ extern "C" fn user_shell_entry() -> ! {
                 && line.add(7).read() == b'e'
             {
                 SYS_TRUNCATE
-            } else if word == 3 && line.read() == b'b' && line.add(1).read() == b'i' && line.add(2).read() == b'n' {
+            } else if word == 3
+                && line.read() == b'b'
+                && line.add(1).read() == b'i'
+                && line.add(2).read() == b'n'
+            {
                 SYS_BIN
-            } else if word == 7 && line.read() == b'r' && line.add(1).read() == b'e' && line.add(2).read() == b'c' && line.add(3).read() == b'y' && line.add(4).read() == b'c' && line.add(5).read() == b'l' && line.add(6).read() == b'e' {
+            } else if word == 7
+                && line.read() == b'r'
+                && line.add(1).read() == b'e'
+                && line.add(2).read() == b'c'
+                && line.add(3).read() == b'y'
+                && line.add(4).read() == b'c'
+                && line.add(5).read() == b'l'
+                && line.add(6).read() == b'e'
+            {
                 SYS_RECYCLE
-            } else if word == 11 && line.read() == b'r' && line.add(1).read() == b'e' && line.add(2).read() == b'c' && line.add(3).read() == b'y' && line.add(4).read() == b'c' && line.add(5).read() == b'l' && line.add(6).read() == b'e' && line.add(7).read() == b'-' && line.add(8).read() == b'd' && line.add(9).read() == b'i' && line.add(10).read() == b'r' {
+            } else if word == 11
+                && line.read() == b'r'
+                && line.add(1).read() == b'e'
+                && line.add(2).read() == b'c'
+                && line.add(3).read() == b'y'
+                && line.add(4).read() == b'c'
+                && line.add(5).read() == b'l'
+                && line.add(6).read() == b'e'
+                && line.add(7).read() == b'-'
+                && line.add(8).read() == b'd'
+                && line.add(9).read() == b'i'
+                && line.add(10).read() == b'r'
+            {
                 SYS_RECYCLE_DIR
-            } else if word == 7 && line.read() == b'r' && line.add(1).read() == b'e' && line.add(2).read() == b's' && line.add(3).read() == b't' && line.add(4).read() == b'o' && line.add(5).read() == b'r' && line.add(6).read() == b'e' {
+            } else if word == 7
+                && line.read() == b'r'
+                && line.add(1).read() == b'e'
+                && line.add(2).read() == b's'
+                && line.add(3).read() == b't'
+                && line.add(4).read() == b'o'
+                && line.add(5).read() == b'r'
+                && line.add(6).read() == b'e'
+            {
                 SYS_RESTORE
-            } else if word == 5 && line.read() == b'p' && line.add(1).read() == b'u' && line.add(2).read() == b'r' && line.add(3).read() == b'g' && line.add(4).read() == b'e' {
+            } else if word == 5
+                && line.read() == b'p'
+                && line.add(1).read() == b'u'
+                && line.add(2).read() == b'r'
+                && line.add(3).read() == b'g'
+                && line.add(4).read() == b'e'
+            {
                 SYS_PURGE
-            } else if word == 6 && line.read() == b'u' && line.add(1).read() == b'n' && line.add(2).read() == b'l' && line.add(3).read() == b'i' && line.add(4).read() == b'n' && line.add(5).read() == b'k' {
+            } else if word == 6
+                && line.read() == b'u'
+                && line.add(1).read() == b'n'
+                && line.add(2).read() == b'l'
+                && line.add(3).read() == b'i'
+                && line.add(4).read() == b'n'
+                && line.add(5).read() == b'k'
+            {
                 SYS_UNLINK
-            } else if word == 9 && line.read() == b'r' && line.add(1).read() == b'e' && line.add(2).read() == b'm' && line.add(3).read() == b'o' && line.add(4).read() == b'v' && line.add(5).read() == b'e' && line.add(6).read() == b'd' && line.add(7).read() == b'i' && line.add(8).read() == b'r' {
+            } else if word == 9
+                && line.read() == b'r'
+                && line.add(1).read() == b'e'
+                && line.add(2).read() == b'm'
+                && line.add(3).read() == b'o'
+                && line.add(4).read() == b'v'
+                && line.add(5).read() == b'e'
+                && line.add(6).read() == b'd'
+                && line.add(7).read() == b'i'
+                && line.add(8).read() == b'r'
+            {
                 SYS_REMOVE_DIR
             } else if word == 2 && line.read() == b'm' && line.add(1).read() == b'v' {
                 SYS_MOVE

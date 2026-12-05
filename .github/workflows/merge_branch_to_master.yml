@@ -1,0 +1,39 @@
+name: Merge branch to master
+
+on:
+    push:
+        branches-ignore:
+            - master
+
+permissions: {}
+
+jobs:
+    merge:
+        name: Merge pushed commit into master
+        if: ${{ !github.event.deleted }}
+        runs-on: ubuntu-22.04
+        steps:
+            - name: Merge into master
+              env:
+                  GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+                  REPOSITORY: ${{ github.repository }}
+                  SOURCE_SHA: ${{ github.sha }}
+                  SOURCE_BRANCH: ${{ github.ref_name }}
+              run: |
+                  if [ -z "$GH_TOKEN" ]; then
+                      echo "AUTO_MERGE_TOKEN is not configured; cannot merge into master." >&2
+                      exit 1
+                  fi
+                  message="Merge branch $SOURCE_BRANCH into master"
+                  for attempt in 1 2 3; do
+                      if gh api --method POST "repos/$REPOSITORY/merges" \
+                          -f base=master -f head="$SOURCE_SHA" -f commit_message="$message"; then
+                          exit 0
+                      fi
+                      if [ "$attempt" -lt 3 ]; then
+                          echo "Merge attempt $attempt failed; retrying." >&2
+                          sleep 5
+                      fi
+                  done
+                  echo "Failed to merge $SOURCE_SHA into master; check the token, conflicts, and branch protection." >&2
+                  exit 1

@@ -114,8 +114,8 @@ pub fn run(session: &mut bsp::driver::NvmeDeviceSession<'_>) -> Result<(), &'sta
             &line[split + 1..]
         };
         match (command, args.is_empty()) {
-            (b"help", true) => {
-                emit(b"Commands:\n\
+            (b"help", true) => emit(
+                b"Commands:\n\
   \x20\x20help         List commands\n\
   \x20\x20pwd          Print Working Directory: show current directory\n\
   \x20\x20ls           List entries: ls [path]\n\
@@ -134,8 +134,8 @@ pub fn run(session: &mut bsp::driver::NvmeDeviceSession<'_>) -> Result<(), &'sta
   \x20\x20removedir    Permanently delete an empty directory: removedir <path>\n\
   \x20\x20recycle      Alias for rm: recycle <path>\n\
   \x20\x20recycle-dir  Alias for rmdir: recycle-dir <path>\n\
-  \x20\x20exit         Leave the root console\n")
-            }
+  \x20\x20exit         Leave the root console\n",
+            ),
             (b"exit", true) => return Ok(()),
             _ => {
                 if let Err(error) = root.execute(command, args, emit) {
