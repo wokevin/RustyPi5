@@ -36,6 +36,16 @@ fn field(out: &mut Vec<u8>, key: &[u8], kind: u32) {
 }
 
 fn model(architecture: &str, head_count: u32, head_count_kv: u32) -> Vec<u8> {
+    model_with_dimensions(architecture, head_count, head_count_kv, 32, 64)
+}
+
+fn model_with_dimensions(
+    architecture: &str,
+    head_count: u32,
+    head_count_kv: u32,
+    embedding: u32,
+    feed_forward: u32,
+) -> Vec<u8> {
     let mut out = b"GGUF".to_vec();
     u32v(&mut out, 3);
     u64v(&mut out, 0);
@@ -43,9 +53,9 @@ fn model(architecture: &str, head_count: u32, head_count_kv: u32) -> Vec<u8> {
     field(&mut out, b"general.architecture", 8);
     string(&mut out, architecture.as_bytes());
     for (key, value) in [
-        (b"llama.embedding_length".as_slice(), 32),
+        (b"llama.embedding_length".as_slice(), embedding),
         (b"llama.block_count".as_slice(), 2),
-        (b"llama.feed_forward_length".as_slice(), 64),
+        (b"llama.feed_forward_length".as_slice(), feed_forward),
         (b"llama.attention.head_count".as_slice(), head_count),
         (b"llama.attention.head_count_kv".as_slice(), head_count_kv),
         (b"llama.context_length".as_slice(), 128),
@@ -106,24 +116,71 @@ fn tensor(out: &mut Vec<u8>, name: &str, dimensions: &[u64], kind: u32, offset: 
 }
 
 fn llama_with_tensors(omit: Option<&str>, malformed: Option<&str>) -> Vec<u8> {
-    let mut out = model("llama", 4, 2);
+    llama_with_profile(omit, malformed, 32, 64, 8)
+}
+
+fn llama_with_profile(
+    omit: Option<&str>,
+    malformed: Option<&str>,
+    embedding: u32,
+    feed_forward: u32,
+    output_kind: u32,
+) -> Vec<u8> {
+    let mut out = model_with_dimensions("llama", 4, 2, embedding, feed_forward);
+    let kv_width = embedding / 2;
     let mut tensors = vec![
-        ("token_embd.weight".to_string(), vec![32, 1], 2),
-        ("output_norm.weight".to_string(), vec![32], 1),
-        ("output.weight".to_string(), vec![32, 1], 8),
+        (
+            "token_embd.weight".to_string(),
+            vec![embedding as u64, 1],
+            2,
+        ),
+        ("output_norm.weight".to_string(), vec![embedding as u64], 1),
+        (
+            "output.weight".to_string(),
+            vec![embedding as u64, 1],
+            output_kind,
+        ),
     ];
     for layer in 0..2 {
         let prefix = format!("blk.{layer}.");
         tensors.extend([
-            (format!("{prefix}attn_norm.weight"), vec![32], 0),
-            (format!("{prefix}attn_q.weight"), vec![32, 32], 2),
-            (format!("{prefix}attn_k.weight"), vec![32, 16], 8),
-            (format!("{prefix}attn_v.weight"), vec![32, 16], 2),
-            (format!("{prefix}attn_output.weight"), vec![32, 32], 8),
-            (format!("{prefix}ffn_norm.weight"), vec![32], 1),
-            (format!("{prefix}ffn_gate.weight"), vec![32, 64], 2),
-            (format!("{prefix}ffn_up.weight"), vec![32, 64], 8),
-            (format!("{prefix}ffn_down.weight"), vec![64, 32], 2),
+            (format!("{prefix}attn_norm.weight"), vec![embedding as u64], 0),
+            (
+                format!("{prefix}attn_q.weight"),
+                vec![embedding as u64, embedding as u64],
+                2,
+            ),
+            (
+                format!("{prefix}attn_k.weight"),
+                vec![embedding as u64, kv_width as u64],
+                8,
+            ),
+            (
+                format!("{prefix}attn_v.weight"),
+                vec![embedding as u64, kv_width as u64],
+                2,
+            ),
+            (
+                format!("{prefix}attn_output.weight"),
+                vec![embedding as u64, embedding as u64],
+                8,
+            ),
+            (format!("{prefix}ffn_norm.weight"), vec![embedding as u64], 1),
+            (
+                format!("{prefix}ffn_gate.weight"),
+                vec![embedding as u64, feed_forward as u64],
+                2,
+            ),
+            (
+                format!("{prefix}ffn_up.weight"),
+                vec![embedding as u64, feed_forward as u64],
+                8,
+            ),
+            (
+                format!("{prefix}ffn_down.weight"),
+                vec![feed_forward as u64, embedding as u64],
+                2,
+            ),
         ]);
     }
     if let Some(omit) = omit {
@@ -143,6 +200,14 @@ fn llama_with_tensors(omit: Option<&str>, malformed: Option<&str>) -> Vec<u8> {
     let padding = (32 - out.len() % 32) % 32;
     out.resize(out.len() + padding, 0);
     out
+}
+
+#[test]
+fn accepts_q6_k_output_projection_with_256_aligned_input_width() {
+    let input = llama_with_profile(None, None, 256, 512, 14);
+    let mut source = Bytes(&input);
+    let (metadata, config) = inspect_llama(&mut source, |_| {}).unwrap();
+    assert!(model_format::inspect_llama_tensors(&mut source, &metadata, &config, &mut [0; 2]).is_ok());
 }
 
 #[test]

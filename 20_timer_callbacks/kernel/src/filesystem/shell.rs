@@ -58,6 +58,29 @@ fn emit(bytes: &[u8]) {
     }
 }
 
+/// List an authorized directory into a bounded newline-delimited buffer.
+/// Discard the buffer on error; long listings are rejected rather than truncated.
+pub fn list_directory(path: &[u8], output: &mut [u8]) -> Result<usize, &'static str> {
+    SESSION.lock(|session| {
+        let session = session.as_mut().ok_or("Filesystem not mounted")?;
+        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
+        let Session { disk, fs, cwd, .. } = session;
+        let inode = fs.lookup(disk, *cwd, path, USER)?;
+        let mut used = 0;
+        let mut overflow = false;
+        fs.list(disk, inode, USER, |bytes| {
+            if bytes.len() <= output.len() - used {
+                output[used..used + bytes.len()].copy_from_slice(bytes);
+                used += bytes.len();
+            } else {
+                overflow = true;
+            }
+        })?;
+        if overflow { return Err("Directory listing exceeds desktop capacity"); }
+        Ok(used)
+    })
+}
+
 /// Read an authorized whole file for the demo session, returning its byte count.
 ///
 /// Discard `output` on error; disk failures may leave a partial prefix.

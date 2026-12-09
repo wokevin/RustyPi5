@@ -128,10 +128,10 @@ help_text!(
 );
 #[cfg(feature = "bsp_qemu_x86")]
 help_text!(
-    AGENT_HELP,
+    EXTRA_HELP,
     b"\
-  \x20\x20agent        Collect and review an agent request (prototype)\r\n\
-  \x20\x20date         Show the QEMU UTC clock\r\n"
+  \x20\x20date         Show the QEMU UTC clock\r\n\
+  \x20\x20desktop      Open the QEMU graphical desktop\r\n"
 );
 #[link_section = ".user_data"]
 static ID: [u8; 43] = *b"uid=1000(User A) euid=1000(User A) ring=3\r\n";
@@ -499,6 +499,14 @@ unsafe extern "C" fn syscall_dispatch(context: *mut u64) {
         SYS_WRITE => user_write(first, second),
         SYS_READ => user_read(first, second),
         #[cfg(feature = "bsp_qemu_x86")]
+        crate::user::SYS_DESKTOP => match super::desktop::run() {
+            Ok(()) => 0,
+            Err(error) => {
+                crate::warn!("Desktop unavailable: {}", error);
+                usize::MAX
+            }
+        },
+        #[cfg(feature = "bsp_qemu_x86")]
         SYS_SCRIPT_LOAD => user_load_script(first, second),
         #[cfg(feature = "bsp_qemu_x86")]
         SYS_NET_STATUS => crate::network::mailbox::available() as usize,
@@ -835,6 +843,8 @@ extern "C" fn user_shell_entry() -> ! {
         #[cfg(feature = "bsp_qemu_x86")]
         super::script_shell::init();
         user_print(core::ptr::addr_of!(WELCOME) as *const u8, WELCOME.len());
+        #[cfg(feature = "qemu_desktop_start")]
+        user_syscall(crate::user::SYS_DESKTOP, 0, 0);
         loop {
             user_print(core::ptr::addr_of!(PROMPT) as *const u8, PROMPT.len());
             let line = core::ptr::addr_of_mut!(LINE) as *mut u8;
@@ -860,6 +870,14 @@ extern "C" fn user_shell_entry() -> ! {
                 let mut end = len;
                 while end > start && line.add(end - 1).read() == b' ' {
                     end -= 1;
+                }
+                if len == 7 && line.read() == b'd' && line.add(1).read() == b'e'
+                    && line.add(2).read() == b's' && line.add(3).read() == b'k'
+                    && line.add(4).read() == b't' && line.add(5).read() == b'o'
+                    && line.add(6).read() == b'p'
+                {
+                    user_syscall(crate::user::SYS_DESKTOP, 0, 0);
+                    continue;
                 }
                 if word == 2 && len == 2 && line.read() == b'p' && line.add(1).read() == b's' {
                     user_syscall(crate::user::SYS_PROCESS_LIST, 0, 0);
@@ -913,16 +931,6 @@ extern "C" fn user_shell_entry() -> ! {
                     && line.add(3).read() == b'e'
                 {
                     user_syscall(crate::user::SYS_DATE, 0, 0);
-                    continue;
-                }
-                if word == 5
-                    && line.read() == b'a'
-                    && line.add(1).read() == b'g'
-                    && line.add(2).read() == b'e'
-                    && line.add(3).read() == b'n'
-                    && line.add(4).read() == b't'
-                {
-                    super::agent_shell_commands::command(line.add(start), end - start);
                     continue;
                 }
                 if word == 3
@@ -1157,8 +1165,8 @@ extern "C" fn user_shell_entry() -> ! {
                             SCRIPT_HELP.len(),
                         );
                         user_print(
-                            core::ptr::addr_of!(AGENT_HELP) as *const u8,
-                            AGENT_HELP.len(),
+                            core::ptr::addr_of!(EXTRA_HELP) as *const u8,
+                            EXTRA_HELP.len(),
                         );
                         super::network_shell::help();
                     }

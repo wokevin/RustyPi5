@@ -28,6 +28,7 @@ param(
     [ValidateSet("Off", "HostOnly")]
     [string]$NetworkMode = "Off",
     [switch]$Headless,
+    [switch]$Desktop,
     [switch]$PrepareOnly,
     [switch]$CreateDisk,
     [ValidatePattern('^[A-Za-z0-9_-]+$')]
@@ -38,6 +39,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+
+if ($Desktop -and $Headless) {
+    throw "-Desktop requires a QEMU display and cannot be combined with -Headless."
+}
 
 if (-not $QemuPath) {
     $qemuCommand = Get-Command qemu-system-x86_64.exe -ErrorAction SilentlyContinue
@@ -150,7 +155,9 @@ try {
             cargo clean --target-dir $kernelTarget
             if ($LASTEXITCODE -ne 0) { throw "Kernel clean failed." }
 
-            cargo build --release --no-default-features --features bsp_qemu_x86 `
+            $kernelFeatures = "bsp_qemu_x86"
+            if ($Desktop) { $kernelFeatures += ",qemu_desktop_start" }
+            cargo build --release --no-default-features --features $kernelFeatures `
                 --target x86_64-unknown-none --target-dir $kernelTarget `
                 -Z build-std=core,alloc,compiler_builtins
             if ($LASTEXITCODE -ne 0) { throw "Kernel build failed." }

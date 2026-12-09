@@ -34,6 +34,11 @@ use crate::synchronization::IRQSafeNullLock as ConsoleLock;
 #[cfg(feature = "bsp_qemu_x86")]
 use crate::synchronization::SpinLock as ConsoleLock;
 use core::fmt;
+#[cfg(feature = "bsp_qemu_x86")]
+#[path = "desktop_mouse.rs"]
+mod desktop_mouse;
+#[cfg(feature = "bsp_qemu_x86")]
+use desktop_mouse::Mouse;
 
 #[cfg(feature = "qemu")]
 unsafe fn read_port(port: u16) -> u8 {
@@ -58,6 +63,10 @@ struct UartInner {
     screen: Option<super::video::TextConsole>,
     #[cfg(feature = "qemu")]
     keyboard: Keyboard,
+    #[cfg(feature = "bsp_qemu_x86")]
+    mouse: Mouse,
+    #[cfg(feature = "bsp_qemu_x86")]
+    desktop_active: bool,
 }
 
 /// Representation of the UART.
@@ -77,6 +86,10 @@ impl UartInner {
             screen: None,
             #[cfg(feature = "qemu")]
             keyboard: Keyboard::new(),
+            #[cfg(feature = "bsp_qemu_x86")]
+            mouse: Mouse::new(),
+            #[cfg(feature = "bsp_qemu_x86")]
+            desktop_active: false,
         }
     }
 
@@ -106,8 +119,14 @@ impl UartInner {
                 }
                 write_port(0x3F8, _byte);
             }
-            if let Some(screen) = self.screen.as_mut() {
-                screen.write_byte(_byte);
+            #[cfg(feature = "bsp_qemu_x86")]
+            let mirror = !self.desktop_active;
+            #[cfg(not(feature = "bsp_qemu_x86"))]
+            let mirror = true;
+            if mirror {
+                if let Some(screen) = self.screen.as_mut() {
+                    screen.write_byte(_byte);
+                }
             }
         }
         self.chars_written += 1;
@@ -116,6 +135,11 @@ impl UartInner {
     fn try_read_byte(&mut self) -> Option<u8> {
         #[cfg(feature = "qemu")]
         unsafe {
+            #[cfg(feature = "bsp_qemu_x86")]
+            if let Some(byte) = self.keyboard.try_read_byte(&mut self.mouse, self.desktop_active) {
+                return Some(byte);
+            }
+            #[cfg(not(feature = "bsp_qemu_x86"))]
             if let Some(byte) = self.keyboard.try_read_byte() {
                 return Some(byte);
             }
@@ -162,14 +186,19 @@ impl Keyboard {
         }
     }
 
-    unsafe fn try_read_byte(&mut self) -> Option<u8> {
+    unsafe fn try_read_byte(&mut self, #[cfg(feature = "bsp_qemu_x86")] mouse: &mut Mouse, #[cfg(feature = "bsp_qemu_x86")] desktop_active: bool) -> Option<u8> {
+        #[cfg(not(feature = "bsp_qemu_x86"))]
+        let desktop_active = false;
         for _ in 0..32 {
             let status = read_port(0x64);
             if status & 1 == 0 {
                 break;
             }
             let scan = read_port(0x60);
-            if status & 0xE0 != 0 {
+            if status & 0xC0 != 0 { continue; }
+            if status & 0x20 != 0 {
+                #[cfg(feature = "bsp_qemu_x86")]
+                mouse.push(scan);
                 continue;
             }
             if self.pause_remaining != 0 {
@@ -195,6 +224,8 @@ impl Keyboard {
                     match code {
                         0x1C => return Some(b'\n'),
                         0x35 => return Some(b'/'),
+                        0x48 if desktop_active => return Some(0x11),
+                        0x50 if desktop_active => return Some(0x12),
                         _ => {}
                     }
                 }
@@ -240,6 +271,8 @@ impl Keyboard {
                 0x1E..=0x26 => b"asdfghjkl"[(code - 0x1E) as usize],
                 0x2C..=0x32 => b"zxcvbnm"[(code - 0x2C) as usize],
                 0x0E => b'\x08',
+                0x0F if desktop_active => b'\t',
+                0x01 if desktop_active => b'\x1b',
                 0x1C => b'\n',
                 0x39 => b' ',
                 0x1A => {
@@ -347,6 +380,45 @@ impl Uart {
         use crate::synchronization::interface::Mutex;
 
         self.inner.lock(|inner| inner.try_read_byte())
+    }
+
+    #[cfg(feature = "bsp_qemu_x86")]
+    pub(super) fn desktop_begin(&self) -> Result<Option<&'static str>, &'static str> {
+        use crate::synchronization::interface::Mutex;
+        self.inner.lock(|inner| {
+            if inner.desktop_active { return Err("Desktop already active"); }
+            if inner.screen.is_none() { return Err("Framebuffer console unavailable"); }
+            let mouse_error = unsafe { inner.mouse.init().err() };
+            let _ = inner.mouse.take();
+            inner.desktop_active = true;
+            Ok(mouse_error)
+        })
+    }
+
+    #[cfg(feature = "bsp_qemu_x86")]
+    pub(super) fn desktop_draw(&self, draw: impl FnOnce(&mut super::video::TextConsole)) {
+        use crate::synchronization::interface::Mutex;
+        self.inner.lock(|inner| {
+            if let Some(screen) = inner.screen.as_mut() { draw(screen); }
+        });
+    }
+
+    #[cfg(feature = "bsp_qemu_x86")]
+    pub(super) fn desktop_input(&self) -> (Option<u8>, Option<(i32, i32, u8, bool)>) {
+        use crate::synchronization::interface::Mutex;
+        self.inner.lock(|inner| {
+            let key = inner.try_read_byte();
+            (key, inner.mouse.take())
+        })
+    }
+
+    #[cfg(feature = "bsp_qemu_x86")]
+    pub(super) fn desktop_end(&self) {
+        use crate::synchronization::interface::Mutex;
+        self.inner.lock(|inner| {
+            if let Some(screen) = inner.screen.as_mut() { screen.reset(); }
+            inner.desktop_active = false;
+        });
     }
 }
 

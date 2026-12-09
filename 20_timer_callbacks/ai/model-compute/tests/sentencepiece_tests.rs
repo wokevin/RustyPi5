@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use model_compute::sentencepiece::{Error, Tokenizer, TrieEdge, TrieNode, VocabularyEntry};
+use model_compute::sentencepiece::{
+    BpeMerge, Error, Tokenizer, TrieEdge, TrieNode, VocabularyEntry,
+};
 
 fn tokenizer<'v>(vocabulary: &'v [VocabularyEntry<'v>]) -> Tokenizer<'v, 'static> {
     let nodes = Box::leak(
@@ -35,6 +37,208 @@ fn encode(tokenizer: &Tokenizer<'_, '_>, text: &str, output: &mut [u32]) -> Resu
         &mut back_tokens,
         output,
     )
+}
+
+#[test]
+fn tinyllama_chat_encodes_role_text_and_byte_fallback() {
+    let spellings = [
+        "<s>", "</s>", "▁", "<", "|", ">", "u", "s", "e", "r", "a", "i", "t", "n", "h", "<0x0A>",
+        "<0x21>",
+    ];
+    let vocab: Vec<_> = spellings
+        .iter()
+        .enumerate()
+        .map(|(index, text)| VocabularyEntry {
+            text,
+            score: 0.0,
+            token_type: if index < 2 {
+                3
+            } else if index >= 15 {
+                6
+            } else {
+                1
+            },
+        })
+        .collect();
+    let tokenizer = tokenizer(&vocab);
+    let merges = [BpeMerge {
+        left: 0,
+        right: 0,
+        rank: 0,
+    }];
+    let mut tokens = [u32::MAX; 64];
+    let mut normalized = [0; 64];
+    let mut previous = [0; 64];
+    let mut back_tokens = [0; 64];
+    let count = tokenizer
+        .encode_tinyllama_chat(
+            "hi!",
+            &merges,
+            &mut normalized,
+            &mut previous,
+            &mut back_tokens,
+            &mut tokens,
+        )
+        .unwrap();
+    assert_eq!(tokens[0], 0);
+    assert_eq!(tokens[..count].iter().filter(|&&id| id == 1).count(), 1);
+    let mut decoded = [0; 64];
+    let used = tokenizer.decode(&tokens[..count], &mut decoded).unwrap();
+    assert_eq!(&decoded[..used], b" <|user|>\nhi! \n<|assistant|>");
+    for special in ["<s>", "</s>", "<unk>"] {
+        assert_eq!(
+            tokenizer.encode_tinyllama_chat(
+                special,
+                &merges,
+                &mut normalized,
+                &mut previous,
+                &mut back_tokens,
+                &mut tokens
+            ),
+            Err(Error::SpecialTokenInPrompt)
+        );
+    }
+    let mut unchanged = [9; 1];
+    assert_eq!(
+        tokenizer.decode(&[2, 2], &mut unchanged),
+        Err(Error::ScratchTooSmall)
+    );
+    assert_eq!(unchanged, [9]);
+    assert_eq!(
+        tokenizer.decode(&[u32::MAX], &mut unchanged),
+        Err(Error::InvalidVocabulary)
+    );
+    assert_eq!(unchanged, [9]);
+}
+
+#[test]
+fn tinyllama_chat_uses_merge_rank_and_rejects_invalid_tables() {
+    let spellings = [
+        "<s>", "</s>", "▁", "<", "|", ">", "u", "s", "e", "r", "a", "i", "t", "n", "b", "c", "ab",
+        "bc", "<0x0A>",
+    ];
+    let vocab: Vec<_> = spellings
+        .iter()
+        .enumerate()
+        .map(|(index, text)| VocabularyEntry {
+            text,
+            score: 0.0,
+            token_type: if index < 2 {
+                3
+            } else if index == 18 {
+                6
+            } else {
+                1
+            },
+        })
+        .collect();
+    let tokenizer = tokenizer(&vocab);
+    let mut normalized = [0; 128];
+    let mut ends = [0; 128];
+    let mut next = [0; 128];
+    let mut output = [0; 128];
+    let ranked = [
+        BpeMerge {
+            left: 10,
+            right: 14,
+            rank: 2,
+        },
+        BpeMerge {
+            left: 14,
+            right: 15,
+            rank: 1,
+        },
+    ];
+    let count = tokenizer
+        .encode_tinyllama_chat(
+            "abc",
+            &ranked,
+            &mut normalized,
+            &mut ends,
+            &mut next,
+            &mut output,
+        )
+        .unwrap();
+    assert!(output[..count].windows(2).any(|pair| pair == [10, 17]));
+    let tied = [
+        BpeMerge {
+            rank: 1,
+            ..ranked[0]
+        },
+        ranked[1],
+    ];
+    let count = tokenizer
+        .encode_tinyllama_chat(
+            "abc",
+            &tied,
+            &mut normalized,
+            &mut ends,
+            &mut next,
+            &mut output,
+        )
+        .unwrap();
+    assert!(output[..count].windows(2).any(|pair| pair == [16, 15]));
+    let invalid = [
+        vec![],
+        vec![ranked[1], ranked[0]],
+        vec![ranked[0], ranked[0]],
+        vec![BpeMerge {
+            left: 19,
+            right: 0,
+            rank: 0,
+        }],
+        vec![BpeMerge {
+            left: 10,
+            right: 15,
+            rank: 0,
+        }],
+    ];
+    for merges in &invalid[..4] {
+        assert_eq!(
+            tokenizer.encode_tinyllama_chat(
+                "abc",
+                merges,
+                &mut normalized,
+                &mut ends,
+                &mut next,
+                &mut output
+            ),
+            Err(Error::InvalidMerges)
+        );
+    }
+    assert_eq!(
+        tokenizer.encode_tinyllama_chat(
+            "ac",
+            &invalid[4],
+            &mut normalized,
+            &mut ends,
+            &mut next,
+            &mut output
+        ),
+        Err(Error::InvalidMerges)
+    );
+    assert_eq!(
+        tokenizer.encode_tinyllama_chat(
+            "abc",
+            &ranked,
+            &mut [0; 2],
+            &mut ends,
+            &mut next,
+            &mut output
+        ),
+        Err(Error::ScratchTooSmall)
+    );
+    assert_eq!(
+        tokenizer.encode_tinyllama_chat(
+            "abc",
+            &ranked,
+            &mut normalized,
+            &mut ends,
+            &mut next,
+            &mut [0; 1]
+        ),
+        Err(Error::ScratchTooSmall)
+    );
 }
 
 #[test]

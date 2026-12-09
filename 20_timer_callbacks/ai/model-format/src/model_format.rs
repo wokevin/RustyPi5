@@ -575,8 +575,9 @@ pub fn inspect_tensors<S: Source, F: FnMut(&Tensor<'_>)>(
 /// The layer bitmap must hold one `u16` per block and is cleared before use.
 /// Requires token embeddings, output normalization, and nine tensors per block;
 /// the final output projection is optional for tied embeddings. Norm vectors
-/// must be F32/F16 and matrices must be Q4_0/Q8_0 with exact GGUF dimensions.
-/// Unknown tensors, duplicates, missing tensors, and unsupported layouts fail.
+/// must be F32/F16 and matrices must be Q4_0/Q8_0 or Q6_K with exact GGUF
+/// dimensions. Unknown tensors, duplicates, missing tensors, and unsupported
+/// layouts fail.
 /// The returned offset is the beginning of tensor data. This validates the
 /// inventory only, not tensor extents, overlap, checksums, or weight contents.
 pub fn inspect_llama_tensors<S: Source>(
@@ -615,7 +616,12 @@ pub fn inspect_llama_tensors<S: Source>(
     let result = inspect_tensors(source, metadata, |tensor| {
         let is_norm = |dims: &[u64]| tensor.dimensions == dims && matches!(tensor.kind, 0 | 1);
         let is_matrix = |dims: &[u64]| {
-            tensor.dimensions == dims && dims[0] % 32 == 0 && matches!(tensor.kind, 2 | 8)
+            tensor.dimensions == dims
+                && match tensor.kind {
+                    2 | 8 => dims[0] % 32 == 0,
+                    14 => dims[0] % 256 == 0,
+                    _ => false,
+                }
         };
         match tensor.name {
             "token_embd.weight" => {

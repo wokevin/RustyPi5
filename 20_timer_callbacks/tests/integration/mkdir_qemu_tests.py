@@ -48,14 +48,14 @@ def boot(qemu, image, variables, rtc=None):
                 break
             time.sleep(0.025)
         raise AssertionError(f"Guest did not reach prompt: {bytes(output).decode(errors='replace')}")
-    def command(text):
+    def command(text, *, allow_unknown=False):
         start = len(output)
         for byte in text.encode("ascii") + b"\n":
             process.stdin.write(bytes([byte]))
             process.stdin.flush()
             time.sleep(0.001)
         result = wait_prompt(start)
-        if b"Unknown command." in result:
+        if not allow_unknown and b"Unknown command." in result:
             raise AssertionError(f"Guest did not recognize command {text[:80]!r}: {result[-500:]!r}")
         return result
     try:
@@ -353,7 +353,8 @@ def main():
                                     b"pwd", b"ls", b"cd", b"cat", b"mkdir", b"mkfile", b"writefile",
                                     b"rm", b"rmdir", b"truncate", b"mv", b"bin", b"restore", b"purge",
                                     b"removedir", b"recycle", b"recycle-dir", b"script", b"run", b"path",
-                                    b"agent", b"date", b"net status", b"udp"}, help_text
+                                    b"date", b"desktop", b"net status", b"udp"}, help_text
+            assert b"Unknown command." in command("agent ask hello", allow_unknown=True)
             assert entries[b"pwd"] == b"Print Working Directory: show current directory"
             assert entries[b"removedir"].startswith(b"Permanently delete an empty directory")
             assert entries[b"purge"].startswith(b"Permanently delete a recycled entry")

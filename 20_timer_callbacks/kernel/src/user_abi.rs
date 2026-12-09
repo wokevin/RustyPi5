@@ -65,6 +65,8 @@ pub const SYS_PURGE: u64 = 28;
 pub const SYS_UNLINK: u64 = 29;
 /// Permanently remove a live empty directory.
 pub const SYS_REMOVE_DIR: u64 = 30;
+/// Enter the single-session QEMU desktop until returning to the shell.
+pub const SYS_DESKTOP: u64 = 31;
 
 /// Agent request text was added.
 pub const AGENT_ADDED: usize = 1;

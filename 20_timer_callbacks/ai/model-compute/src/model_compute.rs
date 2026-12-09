@@ -7,10 +7,22 @@
 //! GGUF tensor rows can also be read from a caller-provided random-access source.
 //! These primitives are not a complete model loader or inference runtime.
 
+#[path = "llama_decoder.rs"]
+pub mod llama_decoder;
+#[path = "llama_layer.rs"]
+pub mod llama_layer;
+#[path = "llama_operations.rs"]
+pub mod llama_operations;
+#[path = "llama_tensor_catalog.rs"]
+pub mod llama_tensor_catalog;
 #[path = "sentencepiece.rs"]
 pub mod sentencepiece;
+#[path = "tinyllama_merge_table.rs"]
+pub mod tinyllama_merge_table;
 
 const BLOCK_ELEMENTS: usize = 32;
+const Q6_K_BLOCK_ELEMENTS: usize = 256;
+const Q6_K_BLOCK_BYTES: usize = 210;
 
 /// The supported GGML block layouts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +31,9 @@ pub enum WeightFormat {
     Q4_0,
     /// A little-endian binary16 scale and 32 signed bytes per 32 weights.
     Q8_0,
+    /// A Q6_K block with 256 weights, packed values, 16 subscales and a binary16 scale.
+    #[allow(non_camel_case_types)]
+    Q6_K,
 }
 
 /// Invalid dimensions, lengths, parameters, inputs or arithmetic results.
@@ -213,12 +228,41 @@ fn half_to_f32(bits: u16) -> f32 {
     f32::from_bits(result)
 }
 
+fn q6_k_dequantize(block: &[u8], output: &mut [f32]) {
+    let scale = half_to_f32(u16::from_le_bytes([block[208], block[209]]));
+    for group in 0..2 {
+        let element_offset = group * 128;
+        let low_offset = group * 64;
+        let high_offset = 128 + group * 32;
+        let scale_offset = group * 8;
+        for lane in 0..32 {
+            let low0 = block[low_offset + lane];
+            let low1 = block[low_offset + lane + 32];
+            let high = block[high_offset + lane];
+            let scale_index = scale_offset + lane / 16;
+            let q0 = (low0 & 0x0f) | ((high & 0x03) << 4);
+            let q1 = (low1 & 0x0f) | (((high >> 2) & 0x03) << 4);
+            let q2 = (low0 >> 4) | (((high >> 4) & 0x03) << 4);
+            let q3 = (low1 >> 4) | (((high >> 6) & 0x03) << 4);
+            output[element_offset + lane] =
+                scale * (block[192 + scale_index] as i8) as f32 * (q0 as i32 - 32) as f32;
+            output[element_offset + lane + 32] =
+                scale * (block[192 + scale_index + 2] as i8) as f32 * (q1 as i32 - 32) as f32;
+            output[element_offset + lane + 64] =
+                scale * (block[192 + scale_index + 4] as i8) as f32 * (q2 as i32 - 32) as f32;
+            output[element_offset + lane + 96] =
+                scale * (block[192 + scale_index + 6] as i8) as f32 * (q3 as i32 - 32) as f32;
+        }
+    }
+}
+
 /// Multiply a row-major quantized matrix by a vector, writing one value per row.
 ///
-/// Each row has `input.len()` weights and must consist of whole 32-element
+/// Each row has `input.len()` weights and must consist of whole format-specific
 /// blocks. Q4_0 uses the low nibbles for the first 16 elements of each block
-/// and the high nibbles for the next 16. The exact weight length is required.
-/// Invalid dimensions, sizes, or non-finite inputs leave `output` unchanged.
+/// and the high nibbles for the next 16. Q6_K uses 256-element blocks. The exact
+/// weight length is required. Invalid dimensions, sizes, or non-finite inputs
+/// leave `output` unchanged.
 /// Finite inputs can still overflow during arithmetic; IEEE floating-point
 /// results are returned without clamping. This scalar implementation is not
 /// optimized and does not establish support for an entire model architecture.
@@ -228,14 +272,15 @@ pub fn matvec(
     input: &[f32],
     output: &mut [f32],
 ) -> Result<(), Error> {
-    if input.is_empty() || input.len() % BLOCK_ELEMENTS != 0 || output.is_empty() {
+    let (block_elements, block_bytes) = match format {
+        WeightFormat::Q4_0 => (BLOCK_ELEMENTS, 18),
+        WeightFormat::Q8_0 => (BLOCK_ELEMENTS, 34),
+        WeightFormat::Q6_K => (Q6_K_BLOCK_ELEMENTS, Q6_K_BLOCK_BYTES),
+    };
+    if input.is_empty() || input.len() % block_elements != 0 || output.is_empty() {
         return Err(Error::InvalidDimensions);
     }
-    let block_bytes = match format {
-        WeightFormat::Q4_0 => 18,
-        WeightFormat::Q8_0 => 34,
-    };
-    let blocks_per_row = input.len() / BLOCK_ELEMENTS;
+    let blocks_per_row = input.len() / block_elements;
     let row_bytes = blocks_per_row
         .checked_mul(block_bytes)
         .ok_or(Error::SizeOverflow)?;
@@ -249,7 +294,11 @@ pub fn matvec(
         return Err(Error::NonFiniteInput);
     }
     for block in weights.chunks_exact(block_bytes) {
-        let scale = half_to_f32(u16::from_le_bytes([block[0], block[1]]));
+        let scale_offset = if format == WeightFormat::Q6_K { 208 } else { 0 };
+        let scale = half_to_f32(u16::from_le_bytes([
+            block[scale_offset],
+            block[scale_offset + 1],
+        ]));
         if !scale.is_finite() {
             return Err(Error::NonFiniteInput);
         }
@@ -258,8 +307,12 @@ pub fn matvec(
         let mut sum = 0.0f32;
         let row_data = &weights[row * row_bytes..(row + 1) * row_bytes];
         for (block_index, block) in row_data.chunks_exact(block_bytes).enumerate() {
-            let scale = half_to_f32(u16::from_le_bytes([block[0], block[1]]));
-            let vector = &input[block_index * BLOCK_ELEMENTS..(block_index + 1) * BLOCK_ELEMENTS];
+            let scale_offset = if format == WeightFormat::Q6_K { 208 } else { 0 };
+            let scale = half_to_f32(u16::from_le_bytes([
+                block[scale_offset],
+                block[scale_offset + 1],
+            ]));
+            let vector = &input[block_index * block_elements..(block_index + 1) * block_elements];
             match format {
                 WeightFormat::Q4_0 => {
                     for i in 0..16 {
@@ -271,6 +324,13 @@ pub fn matvec(
                 WeightFormat::Q8_0 => {
                     for i in 0..BLOCK_ELEMENTS {
                         sum += scale * (block[2 + i] as i8) as f32 * vector[i];
+                    }
+                }
+                WeightFormat::Q6_K => {
+                    let mut decoded = [0.0; Q6_K_BLOCK_ELEMENTS];
+                    q6_k_dequantize(block, &mut decoded);
+                    for (weight, value) in decoded.iter().zip(vector) {
+                        sum += weight * value;
                     }
                 }
             }
@@ -365,7 +425,7 @@ pub trait ModelSource {
 /// Failure to read or compute a GGUF quantized matrix.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TensorError<E> {
-    /// The descriptor's GGML type is not Q4_0 or Q8_0.
+    /// The descriptor's GGML type is not Q4_0, Q8_0, or Q6_K.
     UnsupportedType(u32),
     /// The descriptor must be a two-dimensional matrix matching the operation.
     InvalidDimensions,
@@ -392,21 +452,22 @@ fn quantized_tensor_layout<E>(
     width: usize,
     rows: Option<u64>,
 ) -> Result<(WeightFormat, usize, u64), TensorError<E>> {
-    let (format, block_bytes) = match tensor.kind {
-        2 => (WeightFormat::Q4_0, 18usize),
-        8 => (WeightFormat::Q8_0, 34usize),
+    let (format, block_elements, block_bytes) = match tensor.kind {
+        2 => (WeightFormat::Q4_0, BLOCK_ELEMENTS, 18usize),
+        8 => (WeightFormat::Q8_0, BLOCK_ELEMENTS, 34usize),
+        14 => (WeightFormat::Q6_K, Q6_K_BLOCK_ELEMENTS, Q6_K_BLOCK_BYTES),
         kind => return Err(TensorError::UnsupportedType(kind)),
     };
     if tensor.dimensions.len() != 2
         || width == 0
-        || width % BLOCK_ELEMENTS != 0
+        || width % block_elements != 0
         || tensor.dimensions[0] != width as u64
         || tensor.dimensions[1] == 0
         || rows.map_or(false, |expected| tensor.dimensions[1] != expected)
     {
         return Err(TensorError::InvalidDimensions);
     }
-    let row_bytes = (width / BLOCK_ELEMENTS)
+    let row_bytes = (width / block_elements)
         .checked_mul(block_bytes)
         .ok_or(TensorError::SizeOverflow)?;
     let tensor_bytes = (row_bytes as u64)
@@ -424,7 +485,7 @@ fn quantized_tensor_layout<E>(
     Ok((format, row_bytes, start))
 }
 
-/// Compute one GGUF Q4_0 or Q8_0 matrix-vector product by streaming rows.
+/// Compute one GGUF Q4_0, Q8_0, or Q6_K matrix-vector product by streaming rows.
 ///
 /// `tensor` must come from the directory of the same stable GGUF source and
 /// `data_offset` from its successful `model_format::inspect_tensors` call. GGUF
@@ -476,7 +537,63 @@ pub fn matvec_tensor<S: ModelSource>(
     Ok(())
 }
 
-/// Read one token embedding from a GGUF Q4_0 or Q8_0 matrix.
+/// Read a GGUF F32 or F16 normalization vector into caller-owned storage.
+///
+/// The descriptor and data offset must come from the same stable source. The
+/// entire vector is read into scratch and validated before output is modified.
+/// This checks only this tensor, not overlap or model compatibility.
+pub fn read_norm_tensor<S: ModelSource>(
+    source: &mut S,
+    data_offset: u64,
+    tensor: &model_format::Tensor<'_>,
+    output: &mut [f32],
+    scratch: &mut [u8],
+) -> Result<(), TensorError<S::Error>> {
+    let element_bytes = match tensor.kind {
+        0 => 4usize,
+        1 => 2usize,
+        kind => return Err(TensorError::UnsupportedType(kind)),
+    };
+    if output.is_empty() || tensor.dimensions != [output.len() as u64] {
+        return Err(TensorError::InvalidDimensions);
+    }
+    let bytes = output
+        .len()
+        .checked_mul(element_bytes)
+        .ok_or(TensorError::SizeOverflow)?;
+    let start = data_offset
+        .checked_add(tensor.offset)
+        .ok_or(TensorError::SizeOverflow)?;
+    let end = start
+        .checked_add(bytes as u64)
+        .ok_or(TensorError::SizeOverflow)?;
+    if end > source.len() {
+        return Err(TensorError::TensorOutOfBounds);
+    }
+    if scratch.len() < bytes {
+        return Err(TensorError::ScratchTooSmall);
+    }
+    let data = &mut scratch[..bytes];
+    source
+        .read_exact_at(start, data)
+        .map_err(TensorError::Source)?;
+    let decode = |element: &[u8]| match element_bytes {
+        2 => half_to_f32(u16::from_le_bytes([element[0], element[1]])),
+        _ => f32::from_le_bytes([element[0], element[1], element[2], element[3]]),
+    };
+    if data
+        .chunks_exact(element_bytes)
+        .any(|element| !decode(element).is_finite())
+    {
+        return Err(TensorError::NonFiniteInput);
+    }
+    for (result, element) in output.iter_mut().zip(data.chunks_exact(element_bytes)) {
+        *result = decode(element);
+    }
+    Ok(())
+}
+
+/// Read one token embedding from a GGUF Q4_0, Q8_0, or Q6_K matrix.
 ///
 /// The tensor and data offset must come from the same stable GGUF source. The
 /// dimensions are embedding width by vocabulary size; `token` selects a row.
@@ -503,21 +620,28 @@ pub fn read_token_embedding<S: ModelSource>(
     source
         .read_exact_at(start + token * row_bytes as u64, row)
         .map_err(TensorError::Source)?;
-    let block_bytes = match format {
-        WeightFormat::Q4_0 => 18,
-        WeightFormat::Q8_0 => 34,
+    let (block_elements, block_bytes, scale_offset) = match format {
+        WeightFormat::Q4_0 => (BLOCK_ELEMENTS, 18, 0),
+        WeightFormat::Q8_0 => (BLOCK_ELEMENTS, 34, 0),
+        WeightFormat::Q6_K => (Q6_K_BLOCK_ELEMENTS, Q6_K_BLOCK_BYTES, 208),
     };
     for block in row.chunks_exact(block_bytes) {
-        let scale = half_to_f32(u16::from_le_bytes([block[0], block[1]]));
+        let scale = half_to_f32(u16::from_le_bytes([
+            block[scale_offset],
+            block[scale_offset + 1],
+        ]));
         if !scale.is_finite() {
             return Err(TensorError::NonFiniteInput);
         }
     }
     for (block, values) in row
         .chunks_exact(block_bytes)
-        .zip(output.chunks_exact_mut(BLOCK_ELEMENTS))
+        .zip(output.chunks_exact_mut(block_elements))
     {
-        let scale = half_to_f32(u16::from_le_bytes([block[0], block[1]]));
+        let scale = half_to_f32(u16::from_le_bytes([
+            block[scale_offset],
+            block[scale_offset + 1],
+        ]));
         match format {
             WeightFormat::Q4_0 => {
                 for i in 0..16 {
@@ -531,6 +655,7 @@ pub fn read_token_embedding<S: ModelSource>(
                     values[i] = scale * (block[2 + i] as i8) as f32;
                 }
             }
+            WeightFormat::Q6_K => q6_k_dequantize(block, values),
         }
     }
     Ok(())

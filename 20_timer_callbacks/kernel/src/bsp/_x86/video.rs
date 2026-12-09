@@ -214,6 +214,54 @@ impl TextConsole {
         }
     }
 
+    #[cfg(feature = "bsp_qemu_x86")]
+    pub(super) fn dimensions(&self) -> (u32, u32) { (self.info.width, self.info.height) }
+
+    #[cfg(feature = "bsp_qemu_x86")]
+    pub(super) fn reset(&mut self) {
+        self.column = 0;
+        self.row = 0;
+        self.clear_rows(0, self.info.height);
+    }
+
+    #[cfg(feature = "bsp_qemu_x86")]
+    pub(super) fn rectangle(&mut self, x: u32, y: u32, width: u32, height: u32, color: Color) {
+        let word = if self.info.bgr {
+            ((color.r as u32) << 16) | ((color.g as u32) << 8) | color.b as u32
+        } else {
+            ((color.b as u32) << 16) | ((color.g as u32) << 8) | color.r as u32
+        };
+        for row in y.min(self.info.height)..y.saturating_add(height).min(self.info.height) {
+            for col in x.min(self.info.width)..x.saturating_add(width).min(self.info.width) {
+                self.pixel(col, row, word);
+            }
+        }
+    }
+
+    #[cfg(feature = "bsp_qemu_x86")]
+    pub(super) fn text(&mut self, x: u32, y: u32, bytes: &[u8], color: Color) {
+        let word = if self.info.bgr {
+            ((color.r as u32) << 16) | ((color.g as u32) << 8) | color.b as u32
+        } else {
+            ((color.b as u32) << 16) | ((color.g as u32) << 8) | color.r as u32
+        };
+        for (index, &byte) in bytes.iter().enumerate() {
+            let start = x.saturating_add((index as u32).saturating_mul(Self::CELL_WIDTH));
+            if start >= self.info.width { break; }
+            let rows = glyph(byte);
+            for py in 0..18u32 {
+                let row = y.saturating_add(py);
+                if row >= self.info.height { break; }
+                for px in 0..10u32 {
+                    let col = start.saturating_add(px);
+                    if col < self.info.width && rows[(py / 2) as usize] & (1 << (4 - px / 2)) != 0 {
+                        self.pixel(col, row, word);
+                    }
+                }
+            }
+        }
+    }
+
     fn pixel(&self, x: u32, y: u32, color: u32) {
         let offset = y as usize * self.info.pixels_per_scan_line as usize + x as usize;
         // Geometry is validated once at construction; all callers stay within visible rows.

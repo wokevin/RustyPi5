@@ -5,6 +5,55 @@
 const UNUSED: u32 = u32::MAX;
 const SPACE_MARKER: &[u8] = "▁".as_bytes();
 
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn byte_fallback(piece: &str) -> Option<u8> {
+    let bytes = piece.as_bytes();
+    if bytes.len() != 6 || &bytes[..3] != b"<0x" || bytes[5] != b'>' {
+        return None;
+    }
+    Some((hex_digit(bytes[3])? << 4) | hex_digit(bytes[4])?)
+}
+
+fn decoded_piece_len(piece: &str) -> usize {
+    let bytes = piece.as_bytes();
+    let mut index = 0;
+    let mut length = 0;
+    while index < bytes.len() {
+        if bytes[index..].starts_with(SPACE_MARKER) {
+            index += SPACE_MARKER.len();
+        } else {
+            index += 1;
+        }
+        length += 1;
+    }
+    length
+}
+
+fn decode_piece(piece: &str, output: &mut [u8]) -> usize {
+    let bytes = piece.as_bytes();
+    let mut index = 0;
+    let mut used = 0;
+    while index < bytes.len() {
+        if bytes[index..].starts_with(SPACE_MARKER) {
+            output[used] = b' ';
+            index += SPACE_MARKER.len();
+        } else {
+            output[used] = bytes[index];
+            index += 1;
+        }
+        used += 1;
+    }
+    used
+}
+
 /// One GGUF vocabulary entry; `text` must remain stable while the tokenizer is used.
 #[derive(Clone, Copy, Debug)]
 pub struct VocabularyEntry<'a> {
@@ -70,6 +119,14 @@ pub struct TrieEdge {
     next_edge: u32,
 }
 
+/// One BPE merge from the matching tokenizer, sorted by `(left, right)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BpeMerge {
+    pub left: u32,
+    pub right: u32,
+    pub rank: u32,
+}
+
 /// Tokenizer construction or encoding failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -83,16 +140,22 @@ pub enum Error {
     ScratchTooSmall,
     /// No vocabulary segmentation covers all normalized input bytes.
     NoSegmentation,
+    /// A required model-specific special token is absent.
+    SpecialTokenMissing,
+    /// The prompt contains a model control-token spelling.
+    SpecialTokenInPrompt,
+    /// BPE merges are empty, unsorted, duplicated, or refer to invalid token IDs.
+    InvalidMerges,
     /// A finite token score sum overflowed to a non-finite value.
     ScoreOverflow,
 }
 
-/// SentencePiece-style unigram tokenizer with caller-supplied fixed storage.
+/// Caller-buffered SentencePiece-style tokenizer.
 ///
-/// Normalization prepends the SentencePiece `▁` marker and replaces ASCII spaces
-/// with that marker. It does not implement Unicode normalization, control-symbol
-/// handling, or byte fallback. Only Normal, Unknown, and UserDefined token types
-/// (1, 2, and 4) are inserted; special control and byte tokens are excluded.
+/// The general `encode` methods use unigram scoring and do not implement byte
+/// fallback. The TinyLlama chat method uses an explicit BPE merge table and byte
+/// fallback. Both replace ASCII spaces with `▁` and do not normalize Unicode.
+/// Only Normal, Unknown, and UserDefined token types are inserted into the trie.
 pub struct Tokenizer<'v, 'w> {
     vocabulary: &'v [VocabularyEntry<'v>],
     nodes: &'w mut [TrieNode],
@@ -290,15 +353,296 @@ impl<'v, 'w> Tokenizer<'v, 'w> {
         Ok(next_node)
     }
 
-    /// Encode UTF-8 input into token IDs using maximum-score unigram segmentation.
-    ///
-    /// `normalized` needs `3 + input.len() + 2 * spaces` bytes. `scores`,
-    /// `previous`, and `back_tokens` each need one slot per normalized byte plus
-    /// one. Output is unchanged on any error; scratch buffers may be modified.
-    /// Empty input produces no tokens.
+    /// Find a token ID by its exact vocabulary spelling, including control tokens.
+    pub fn token_id(&self, piece: &str) -> Option<u32> {
+        self.vocabulary
+            .iter()
+            .position(|entry| entry.text == piece)
+            .map(|index| index as u32)
+    }
+
+    /// Encode UTF-8 input with SentencePiece's leading space marker.
     pub fn encode(
         &self,
         input: &str,
+        normalized: &mut [u8],
+        scores: &mut [f32],
+        previous: &mut [u32],
+        back_tokens: &mut [u32],
+        output: &mut [u32],
+    ) -> Result<usize, Error> {
+        self.encode_inner(
+            input,
+            true,
+            normalized,
+            scores,
+            previous,
+            back_tokens,
+            output,
+        )
+    }
+
+    /// Encode a text fragment without adding a leading space marker.
+    pub fn encode_fragment(
+        &self,
+        input: &str,
+        normalized: &mut [u8],
+        scores: &mut [f32],
+        previous: &mut [u32],
+        back_tokens: &mut [u32],
+        output: &mut [u32],
+    ) -> Result<usize, Error> {
+        self.encode_inner(
+            input,
+            false,
+            normalized,
+            scores,
+            previous,
+            back_tokens,
+            output,
+        )
+    }
+
+    /// Encode one TinyLlama v1 chat message using its explicit BPE merge ranks.
+    ///
+    /// `merges` must come from the tokenizer matching this exact vocabulary and
+    /// be sorted by unique `(left, right)` pairs. The model template is
+    /// `<|user|>\n{prompt}</s>\n<|assistant|>`. Each text span following a
+    /// special token receives the SentencePiece leading space marker.
+    /// `normalized`, `previous` and `back_tokens` must fit the normalized span
+    /// in bytes. Embedded control tokens are rejected. On failure output may
+    /// contain a partial prefix and scratch may be modified.
+    pub fn encode_tinyllama_chat(
+        &self,
+        prompt: &str,
+        merges: &[BpeMerge],
+        normalized: &mut [u8],
+        previous: &mut [u32],
+        back_tokens: &mut [u32],
+        output: &mut [u32],
+    ) -> Result<usize, Error> {
+        if merges.is_empty()
+            || merges.iter().any(|entry| {
+                entry.left as usize >= self.vocabulary.len()
+                    || entry.right as usize >= self.vocabulary.len()
+            })
+            || merges
+                .windows(2)
+                .any(|pair| (pair[0].left, pair[0].right) >= (pair[1].left, pair[1].right))
+        {
+            return Err(Error::InvalidMerges);
+        }
+        if prompt.contains("<s>") || prompt.contains("</s>") || prompt.contains("<unk>") {
+            return Err(Error::SpecialTokenInPrompt);
+        }
+        if output.len() < 2 {
+            return Err(Error::ScratchTooSmall);
+        }
+        let bos = self.token_id("<s>").ok_or(Error::SpecialTokenMissing)?;
+        let eos = self.token_id("</s>").ok_or(Error::SpecialTokenMissing)?;
+        output[0] = bos;
+        let mut used = 1;
+        used += self.encode_bpe(
+            &["<|user|>\n", prompt],
+            merges,
+            normalized,
+            previous,
+            back_tokens,
+            &mut output[used..],
+        )?;
+        if used == output.len() {
+            return Err(Error::ScratchTooSmall);
+        }
+        output[used] = eos;
+        used += 1;
+        used += self.encode_bpe(
+            &["\n<|assistant|>"],
+            merges,
+            normalized,
+            previous,
+            back_tokens,
+            &mut output[used..],
+        )?;
+        Ok(used)
+    }
+
+    fn trie_token(&self, piece: &[u8]) -> Option<u32> {
+        let mut node = 0usize;
+        for &byte in piece {
+            let mut edge = self.nodes[node].first_edge;
+            while edge != UNUSED && self.edges[edge as usize].byte != byte {
+                edge = self.edges[edge as usize].next_edge;
+            }
+            if edge == UNUSED {
+                return None;
+            }
+            node = self.edges[edge as usize].next_node as usize;
+        }
+        let token = self.nodes[node].token_id;
+        if token == UNUSED {
+            None
+        } else {
+            Some(token)
+        }
+    }
+
+    fn encode_bpe(
+        &self,
+        parts: &[&str],
+        merges: &[BpeMerge],
+        normalized: &mut [u8],
+        ends: &mut [u32],
+        next: &mut [u32],
+        output: &mut [u32],
+    ) -> Result<usize, Error> {
+        let mut length = SPACE_MARKER.len();
+        for part in parts {
+            length = length
+                .checked_add(part.len())
+                .and_then(|n| {
+                    n.checked_add(part.bytes().filter(|&b| b == b' ').count().checked_mul(2)?)
+                })
+                .ok_or(Error::LimitExceeded)?;
+        }
+        if length >= UNUSED as usize {
+            return Err(Error::LimitExceeded);
+        }
+        if normalized.len() < length || ends.len() < length || next.len() < length {
+            return Err(Error::ScratchTooSmall);
+        }
+        normalized[..SPACE_MARKER.len()].copy_from_slice(SPACE_MARKER);
+        let mut pos = SPACE_MARKER.len();
+        for part in parts {
+            for byte in part.bytes() {
+                if byte == b' ' {
+                    normalized[pos..pos + SPACE_MARKER.len()].copy_from_slice(SPACE_MARKER);
+                    pos += SPACE_MARKER.len();
+                } else {
+                    normalized[pos] = byte;
+                    pos += 1;
+                }
+            }
+        }
+        let text =
+            core::str::from_utf8(&normalized[..length]).map_err(|_| Error::InvalidVocabulary)?;
+        for (start, ch) in text.char_indices() {
+            let end = start + ch.len_utf8();
+            ends[start] = end as u32;
+            next[start] = if end == length { UNUSED } else { end as u32 };
+        }
+        loop {
+            let mut current = 0usize;
+            let mut best = None;
+            while next[current] != UNUSED {
+                let right = next[current] as usize;
+                let left_token = self.trie_token(&normalized[current..ends[current] as usize]);
+                let right_token = self.trie_token(&normalized[right..ends[right] as usize]);
+                if let (Some(left), Some(right_token)) = (left_token, right_token) {
+                    if let Ok(index) = merges.binary_search_by_key(&(left, right_token), |entry| {
+                        (entry.left, entry.right)
+                    }) {
+                        let rank = merges[index].rank;
+                        if best.map_or(true, |(_, best_rank)| rank < best_rank) {
+                            best = Some((current, rank));
+                        }
+                    }
+                }
+                current = right;
+            }
+            let Some((left, _)) = best else { break; };
+            let merged_end = ends[next[left] as usize] as usize;
+            if self.trie_token(&normalized[left..merged_end]).is_none() {
+                return Err(Error::InvalidMerges);
+            }
+            let right = next[left] as usize;
+            ends[left] = ends[right];
+            next[left] = next[right];
+        }
+        let mut used = 0;
+        let mut current = 0usize;
+        loop {
+            let piece = &normalized[current..ends[current] as usize];
+            if let Some(token) = self.trie_token(piece) {
+                if used == output.len() {
+                    return Err(Error::ScratchTooSmall);
+                }
+                output[used] = token;
+                used += 1;
+            } else {
+                for &byte in piece {
+                    let token = self
+                        .vocabulary
+                        .iter()
+                        .position(|entry| {
+                            entry.token_type == 6 && byte_fallback(entry.text) == Some(byte)
+                        })
+                        .ok_or(Error::NoSegmentation)?;
+                    if used == output.len() {
+                        return Err(Error::ScratchTooSmall);
+                    }
+                    output[used] = token as u32;
+                    used += 1;
+                }
+            }
+            if next[current] == UNUSED {
+                break;
+            }
+            current = next[current] as usize;
+        }
+        Ok(used)
+    }
+
+    /// Decode token IDs into SentencePiece text and byte-fallback bytes.
+    ///
+    /// Control and unused tokens are skipped; unknown tokens become U+FFFD.
+    /// The output is unchanged on invalid IDs, malformed byte-fallback tokens,
+    /// or insufficient output capacity. Byte fallbacks can produce non-UTF-8.
+    pub fn decode(&self, tokens: &[u32], output: &mut [u8]) -> Result<usize, Error> {
+        let mut required = 0usize;
+        for &token in tokens {
+            let entry = self
+                .vocabulary
+                .get(token as usize)
+                .ok_or(Error::InvalidVocabulary)?;
+            let length = match entry.token_type {
+                1 | 4 => decoded_piece_len(entry.text),
+                2 => "�".len(),
+                3 | 5 => 0,
+                6 => {
+                    byte_fallback(entry.text).ok_or(Error::InvalidVocabulary)?;
+                    1
+                }
+                _ => return Err(Error::InvalidVocabulary),
+            };
+            required = required.checked_add(length).ok_or(Error::LimitExceeded)?;
+        }
+        if output.len() < required {
+            return Err(Error::ScratchTooSmall);
+        }
+        let mut used = 0;
+        for &token in tokens {
+            let entry = &self.vocabulary[token as usize];
+            match entry.token_type {
+                1 | 4 => used += decode_piece(entry.text, &mut output[used..]),
+                2 => {
+                    output[used..used + 3].copy_from_slice("�".as_bytes());
+                    used += 3;
+                }
+                3 | 5 => {}
+                6 => {
+                    output[used] = byte_fallback(entry.text).unwrap();
+                    used += 1;
+                }
+                _ => unreachable!(),
+            }
+        }
+        Ok(used)
+    }
+
+    fn encode_inner(
+        &self,
+        input: &str,
+        prepend_marker: bool,
         normalized: &mut [u8],
         scores: &mut [f32],
         previous: &mut [u32],
@@ -313,7 +657,12 @@ impl<'v, 'w> Tokenizer<'v, 'w> {
             .iter()
             .filter(|byte| **byte == b' ')
             .count();
-        let length = 3usize
+        let prefix_len = if prepend_marker {
+            SPACE_MARKER.len()
+        } else {
+            0
+        };
+        let length = prefix_len
             .checked_add(input.len())
             .and_then(|n| n.checked_add(spaces.checked_mul(2)?))
             .ok_or(Error::LimitExceeded)?;
@@ -328,12 +677,14 @@ impl<'v, 'w> Tokenizer<'v, 'w> {
         {
             return Err(Error::ScratchTooSmall);
         }
-        normalized[..3].copy_from_slice(SPACE_MARKER);
-        let mut position = 3;
+        if prepend_marker {
+            normalized[..prefix_len].copy_from_slice(SPACE_MARKER);
+        }
+        let mut position = prefix_len;
         for &byte in input.as_bytes() {
             if byte == b' ' {
-                normalized[position..position + 3].copy_from_slice(SPACE_MARKER);
-                position += 3;
+                normalized[position..position + SPACE_MARKER.len()].copy_from_slice(SPACE_MARKER);
+                position += SPACE_MARKER.len();
             } else {
                 normalized[position] = byte;
                 position += 1;

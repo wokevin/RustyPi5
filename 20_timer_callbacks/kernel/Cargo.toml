@@ -13,6 +13,7 @@ bsp_rpi5 = ["tock-registers"]
 bsp_host = []
 bsp_hyperv_x86 = []
 bsp_qemu_x86 = ["qemu"]
+qemu_desktop_start = ["bsp_qemu_x86"]
 test_build = ["qemu-exit"]
 # Diagnostic only: requires a powered, firmware-initialized Pi 5 external PCIe host.
 pi5_pcie_probe = []

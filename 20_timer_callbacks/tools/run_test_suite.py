@@ -45,7 +45,6 @@ def unit(directory):
     ]:
         rust_tests(PROJECT / "tests" / source, directory)
     rust_tests(PROJECT / "tests" / "framebuffer_descender_tests.rs", directory, cfg=('feature="qemu"',))
-    rust_tests(PROJECT / "ai" / "tests" / "agent_request_tests.rs", directory)
     for path, pattern in [(ROOT / "common" / "tests", "test_*.py"),
                           (ROOT / "tests", "test_devtool_tools.py"),
                           (PROJECT / "tests", "test_*.py"),
