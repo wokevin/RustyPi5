@@ -324,10 +324,7 @@ fn matvec_rows(
     let (block_elements, block_bytes) = format.block_layout();
     for block in weights.chunks_exact(block_bytes) {
         let scale_offset = if format == WeightFormat::Q6_K { 208 } else { 0 };
-        let scale_bits = u16::from_le_bytes([
-            block[scale_offset],
-            block[scale_offset + 1],
-        ]);
+        let scale_bits = u16::from_le_bytes([block[scale_offset], block[scale_offset + 1]]);
         if scale_bits & 0x7c00 == 0x7c00 {
             return Err(Error::NonFiniteInput);
         }
@@ -559,7 +556,13 @@ pub fn matvec_tensor<S: ModelSource>(
         source
             .read_exact_at(position, row_buffer)
             .map_err(TensorError::Source)?;
-        match matvec_rows(format, row_buffer, input, core::slice::from_mut(result), row_bytes) {
+        match matvec_rows(
+            format,
+            row_buffer,
+            input,
+            core::slice::from_mut(result),
+            row_bytes,
+        ) {
             Ok(()) => {}
             Err(Error::NonFiniteInput) => return Err(TensorError::NonFiniteInput),
             Err(Error::NonFiniteResult) => return Err(TensorError::NonFiniteResult),

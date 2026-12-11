@@ -103,7 +103,9 @@ where
         return Err(Error::InvalidRequest);
     }
     let mut request = String::new();
-    request.try_reserve_exact(CODING_CONTEXT.len() + prompt.len()).map_err(|_| Error::OutOfMemory)?;
+    request
+        .try_reserve_exact(CODING_CONTEXT.len() + prompt.len())
+        .map_err(|_| Error::OutOfMemory)?;
     request.push_str(CODING_CONTEXT);
     request.push_str(prompt);
     answer_impl(source, merge_bytes, &request, max_new, output, observe)
@@ -126,7 +128,9 @@ where
     S: ModelSource + model_format::Source,
     F: FnMut(usize, usize, &[u8]) -> bool,
 {
-    if prompt.len() > 512 { return Err(Error::InvalidRequest); }
+    if prompt.len() > 512 {
+        return Err(Error::InvalidRequest);
+    }
     answer_impl(source, merge_bytes, prompt, max_new, output, observe).map(|reply| reply.bytes)
 }
 
@@ -263,20 +267,28 @@ where
             &mut state,
             &mut logits,
             &mut work,
-            |processed, tokens| {
-                match tokenizer.decode(tokens, output) {
-                    Ok(size) => observe(processed, count, &output[..size]),
-                    Err(_) => { decode_failed = true; false }
+            |processed, tokens| match tokenizer.decode(tokens, output) {
+                Ok(size) => observe(processed, count, &output[..size]),
+                Err(_) => {
+                    decode_failed = true;
+                    false
                 }
             },
         )
         .map_err(|error| {
-            if decode_failed { Error::Output }
-            else if matches!(error, crate::llama_decoder::Error::Cancelled) { Error::Cancelled }
-            else { Error::Generation }
+            if decode_failed {
+                Error::Output
+            } else if matches!(error, crate::llama_decoder::Error::Cancelled) {
+                Error::Cancelled
+            } else {
+                Error::Generation
+            }
         })?;
     let bytes = tokenizer
         .decode(&output_tokens[..generated], output)
         .map_err(|_| Error::Output)?;
-    Ok(Reply { bytes, token_limit_reached: generated == max_new })
+    Ok(Reply {
+        bytes,
+        token_limit_reached: generated == max_new,
+    })
 }

@@ -136,7 +136,10 @@ impl UartInner {
         #[cfg(feature = "qemu")]
         unsafe {
             #[cfg(feature = "bsp_qemu_x86")]
-            if let Some(byte) = self.keyboard.try_read_byte(&mut self.mouse, self.desktop_active) {
+            if let Some(byte) = self
+                .keyboard
+                .try_read_byte(&mut self.mouse, self.desktop_active)
+            {
                 return Some(byte);
             }
             #[cfg(not(feature = "bsp_qemu_x86"))]
@@ -186,7 +189,11 @@ impl Keyboard {
         }
     }
 
-    unsafe fn try_read_byte(&mut self, #[cfg(feature = "bsp_qemu_x86")] mouse: &mut Mouse, #[cfg(feature = "bsp_qemu_x86")] desktop_active: bool) -> Option<u8> {
+    unsafe fn try_read_byte(
+        &mut self,
+        #[cfg(feature = "bsp_qemu_x86")] mouse: &mut Mouse,
+        #[cfg(feature = "bsp_qemu_x86")] desktop_active: bool,
+    ) -> Option<u8> {
         #[cfg(not(feature = "bsp_qemu_x86"))]
         let desktop_active = false;
         for _ in 0..32 {
@@ -195,10 +202,14 @@ impl Keyboard {
                 break;
             }
             let scan = read_port(0x60);
-            if status & 0xC0 != 0 { continue; }
+            if status & 0xC0 != 0 {
+                continue;
+            }
             if status & 0x20 != 0 {
                 #[cfg(feature = "bsp_qemu_x86")]
-                if mouse.push(scan) { break; }
+                if mouse.push(scan) {
+                    break;
+                }
                 continue;
             }
             if self.pause_remaining != 0 {
@@ -387,8 +398,12 @@ impl Uart {
     pub(super) fn desktop_begin(&self) -> Result<Option<&'static str>, &'static str> {
         use crate::synchronization::interface::Mutex;
         self.inner.lock(|inner| {
-            if inner.desktop_active { return Err("Desktop already active"); }
-            if inner.screen.is_none() { return Err("Framebuffer console unavailable"); }
+            if inner.desktop_active {
+                return Err("Desktop already active");
+            }
+            if inner.screen.is_none() {
+                return Err("Framebuffer console unavailable");
+            }
             let mouse_error = unsafe { inner.mouse.init().err() };
             let _ = inner.mouse.take();
             inner.desktop_active = true;
@@ -400,7 +415,9 @@ impl Uart {
     pub(super) fn desktop_draw(&self, draw: impl FnOnce(&mut super::video::TextConsole)) {
         use crate::synchronization::interface::Mutex;
         self.inner.lock(|inner| {
-            if let Some(screen) = inner.screen.as_mut() { draw(screen); }
+            if let Some(screen) = inner.screen.as_mut() {
+                draw(screen);
+            }
         });
     }
 
@@ -417,7 +434,9 @@ impl Uart {
     pub(super) fn desktop_end(&self) {
         use crate::synchronization::interface::Mutex;
         self.inner.lock(|inner| {
-            if let Some(screen) = inner.screen.as_mut() { screen.reset(); }
+            if let Some(screen) = inner.screen.as_mut() {
+                screen.reset();
+            }
             inner.desktop_active = false;
         });
     }

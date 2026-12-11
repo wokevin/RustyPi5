@@ -50,7 +50,9 @@ fn q4_all_packed_values_match_individual_element_expectations() {
 
 #[test]
 fn q4_scales_and_multiple_blocks_match_scalar_reference() {
-    let scales = [0x0001u16, 0x03ff, 0x0400, 0x3800, 0x3c00, 0xbc00, 0x7bff, 0x8000];
+    let scales = [
+        0x0001u16, 0x03ff, 0x0400, 0x3800, 0x3c00, 0xbc00, 0x7bff, 0x8000,
+    ];
     let input: Vec<f32> = (0..256).map(|i| (i as f32 - 128.0) / 113.0).collect();
     let mut weights = Vec::new();
     let mut expected = 0.0f32;
@@ -86,9 +88,13 @@ fn q4_acceleration_restores_floating_point_control() {
     let mut observed = 0u32;
     let weights = q4(0x3c00, [0x99; 16]);
     let mut output = [0.0];
-    unsafe { asm!("stmxcsr [{}]", in(reg) &mut original, options(nostack, preserves_flags)); }
+    unsafe {
+        asm!("stmxcsr [{}]", in(reg) &mut original, options(nostack, preserves_flags));
+    }
     let altered = (original & !0x6000) | 0x2000;
-    unsafe { asm!("ldmxcsr [{}]", in(reg) &altered, options(nostack, preserves_flags)); }
+    unsafe {
+        asm!("ldmxcsr [{}]", in(reg) &altered, options(nostack, preserves_flags));
+    }
     let result = matvec(WeightFormat::Q4_0, &weights, &[1.0; 32], &mut output);
     unsafe {
         asm!("stmxcsr [{}]", in(reg) &mut observed, options(nostack, preserves_flags));

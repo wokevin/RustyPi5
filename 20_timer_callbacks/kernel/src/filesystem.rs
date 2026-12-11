@@ -29,15 +29,18 @@ pub(crate) mod model_source;
 #[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
 #[path = "filesystem/move_entry.rs"]
 pub(crate) mod move_entry;
-#[cfg(any(feature = "pi5_nvme_model_partition_probe", feature = "qemu_model_probe"))]
+#[cfg(any(
+    feature = "pi5_nvme_model_partition_probe",
+    feature = "qemu_model_probe"
+))]
 #[path = "../../ai/kernel/partition_model_adapter.rs"]
 pub(crate) mod partition_model_source;
-#[cfg(feature = "qemu_model_probe")]
-#[path = "../../ai/kernel/qemu_model_disk.rs"]
-pub(crate) mod qemu_model_disk;
 #[cfg(any(test, feature = "pi5_nvme_root"))]
 #[path = "filesystem/pi5_root_session.rs"]
 pub mod pi5_root_session;
+#[cfg(feature = "qemu_model_probe")]
+#[path = "../../ai/kernel/qemu_model_disk.rs"]
+pub(crate) mod qemu_model_disk;
 #[cfg(any(test, feature = "bsp_qemu_x86", feature = "pi5_nvme_root"))]
 #[path = "filesystem/recycle_bin.rs"]
 pub(crate) mod recycle_bin;

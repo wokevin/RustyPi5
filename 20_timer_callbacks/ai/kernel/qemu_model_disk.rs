@@ -2,12 +2,20 @@
 
 //! Read-only access to the QEMU secondary-master IDE model disk.
 
-use crate::filesystem::{partition_model_source::PartitionModelSource, SectorRead};
-use crate::synchronization::{interface::Mutex, SpinLock};
-use core::{arch::asm, sync::atomic::{fence, AtomicBool, AtomicU16, AtomicUsize, Ordering}};
+use crate::{
+    filesystem::{partition_model_source::PartitionModelSource, SectorRead},
+    synchronization::{interface::Mutex, SpinLock},
+};
+use core::{
+    arch::asm,
+    sync::atomic::{fence, AtomicBool, AtomicU16, AtomicUsize, Ordering},
+};
 
 static MODEL_LOCK: SpinLock<()> = SpinLock::new(());
-static MERGES: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../ai/models/tinyllama-1.1b-chat-v1.0.merges.bin"));
+static MERGES: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../ai/models/tinyllama-1.1b-chat-v1.0.merges.bin"
+));
 
 const CACHE_SECTORS: usize = 128;
 const MODEL_CAPACITY: usize = 640 * 1024 * 1024;
@@ -16,7 +24,8 @@ static MODEL_LOAD_STARTED: AtomicBool = AtomicBool::new(false);
 static MODEL_LENGTH: AtomicUsize = AtomicUsize::new(0);
 
 #[link_section = ".bss.qemu_model_cache"]
-static mut MODEL_BYTES: core::mem::MaybeUninit<[u8; MODEL_CAPACITY]> = core::mem::MaybeUninit::uninit();
+static mut MODEL_BYTES: core::mem::MaybeUninit<[u8; MODEL_CAPACITY]> =
+    core::mem::MaybeUninit::uninit();
 
 struct ResidentModel {
     bytes: &'static [u8],
@@ -32,8 +41,13 @@ impl model_compute::ModelSource for ResidentModel {
 
     fn read_exact_at(&mut self, offset: u64, out: &mut [u8]) -> Result<(), Self::Error> {
         let start = usize::try_from(offset).map_err(|_| "Resident model offset overflow")?;
-        let end = start.checked_add(out.len()).ok_or("Resident model offset overflow")?;
-        let bytes = self.bytes.get(start..end).ok_or("Resident model read past end")?;
+        let end = start
+            .checked_add(out.len())
+            .ok_or("Resident model offset overflow")?;
+        let bytes = self
+            .bytes
+            .get(start..end)
+            .ok_or("Resident model read past end")?;
         out.copy_from_slice(bytes);
         Ok(())
     }
@@ -66,7 +80,11 @@ struct DmaStorage {
 
 static mut DMA_STORAGE: DmaStorage = DmaStorage {
     data: [0; CACHE_SECTORS * 512],
-    descriptor: DmaDescriptor { address: 0, bytes: 0, flags: 0x8000 },
+    descriptor: DmaDescriptor {
+        address: 0,
+        bytes: 0,
+        flags: 0x8000,
+    },
 };
 
 struct ModelDisk {
@@ -177,12 +195,15 @@ fn read_dma(port: u16, lba: u64, count: usize) -> Result<(), &'static str> {
     unsafe {
         out(port, 8);
         out(port + 2, input(port + 2) | 6);
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(DMA_STORAGE.descriptor), DmaDescriptor {
-            address: core::ptr::addr_of!(DMA_STORAGE.data) as u32,
-            // PIIX encodes a full 64 KiB region with a zero byte count.
-            bytes: if bytes == 65536 { 0 } else { bytes as u16 },
-            flags: 0x8000,
-        });
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(DMA_STORAGE.descriptor),
+            DmaDescriptor {
+                address: core::ptr::addr_of!(DMA_STORAGE.data) as u32,
+                // PIIX encodes a full 64 KiB region with a zero byte count.
+                bytes: if bytes == 65536 { 0 } else { bytes as u16 },
+                flags: 0x8000,
+            },
+        );
         fence(Ordering::SeqCst);
         asm!("out dx, eax", in("dx") port + 4,
             in("eax") core::ptr::addr_of!(DMA_STORAGE.descriptor) as u32,
@@ -259,7 +280,12 @@ impl ModelDisk {
         if sectors == 0 || sectors > 0x1000_0000 {
             return Err("Unsupported QEMU model disk capacity");
         }
-        Ok(Self { sectors, dma_port, cached_lba: 0, cached_sectors: 0 })
+        Ok(Self {
+            sectors,
+            dma_port,
+            cached_lba: 0,
+            cached_sectors: 0,
+        })
     }
 }
 
@@ -283,7 +309,9 @@ impl SectorRead for ModelDisk {
         unsafe {
             core::ptr::copy_nonoverlapping(
                 (core::ptr::addr_of!(DMA_STORAGE.data) as *const u8).add(start),
-                output.as_mut_ptr(), 512);
+                output.as_mut_ptr(),
+                512,
+            );
         }
         Ok(())
     }
@@ -291,7 +319,12 @@ impl SectorRead for ModelDisk {
 
 /// Generate chat text or a complete first code block using the resident model.
 /// Proposal generation stops at the closing fence; no returned bytes are applied here.
-pub(crate) fn answer<F>(prompt: &str, proposal: bool, output: &mut [u8], mut observe: F) -> Result<model_compute::tinyllama_runtime::Reply, &'static str>
+pub(crate) fn answer<F>(
+    prompt: &str,
+    proposal: bool,
+    output: &mut [u8],
+    mut observe: F,
+) -> Result<model_compute::tinyllama_runtime::Reply, &'static str>
 where
     F: FnMut(usize, usize, &[u8]) -> bool,
 {
@@ -307,33 +340,57 @@ where
         let mut source = ResidentModel { bytes, position: 0 };
         let mut completed = None;
         let result = if proposal {
-            model_compute::tinyllama_runtime::answer_observed(&mut source, MERGES, prompt, 64, output,
+            model_compute::tinyllama_runtime::answer_observed(
+                &mut source,
+                MERGES,
+                prompt,
+                64,
+                output,
                 |processed, total, reply| {
-                    if !observe(processed, total, reply) { return false; }
+                    if !observe(processed, total, reply) {
+                        return false;
+                    }
                     if super::assistant_file_proposal::replacement(reply).is_ok() {
                         completed = Some(reply.len());
                         return false;
                     }
                     true
-                }).map(|bytes| model_compute::tinyllama_runtime::Reply { bytes, token_limit_reached: false })
+                },
+            )
+            .map(|bytes| model_compute::tinyllama_runtime::Reply {
+                bytes,
+                token_limit_reached: false,
+            })
         } else {
-            model_compute::tinyllama_runtime::answer_coding_observed(&mut source, MERGES, prompt, 256, output, observe)
+            model_compute::tinyllama_runtime::answer_coding_observed(
+                &mut source,
+                MERGES,
+                prompt,
+                256,
+                output,
+                observe,
+            )
         };
         // Only our own complete-block stop is successful; cancellation remains an error.
         match (result, completed) {
-            (Err(model_compute::tinyllama_runtime::Error::Cancelled), Some(bytes)) =>
-                Ok(model_compute::tinyllama_runtime::Reply { bytes, token_limit_reached: false }),
+            (Err(model_compute::tinyllama_runtime::Error::Cancelled), Some(bytes)) => {
+                Ok(model_compute::tinyllama_runtime::Reply {
+                    bytes,
+                    token_limit_reached: false,
+                })
+            }
             (result, _) => result,
-        }.map_err(|error| {
-                if error == model_compute::tinyllama_runtime::Error::Cancelled {
-                    return "Cancelled; partial reply shown";
-                }
-                if error == model_compute::tinyllama_runtime::Error::ContextTooLong {
-                    return "Request needs too many tokens; shorten it";
-                }
-                crate::warn!("Assistant inference failed: {:?}", error);
-                "Assistant inference failed; see serial log"
-            })
+        }
+        .map_err(|error| {
+            if error == model_compute::tinyllama_runtime::Error::Cancelled {
+                return "Cancelled; partial reply shown";
+            }
+            if error == model_compute::tinyllama_runtime::Error::ContextTooLong {
+                return "Request needs too many tokens; shorten it";
+            }
+            crate::warn!("Assistant inference failed: {:?}", error);
+            "Assistant inference failed; see serial log"
+        })
     })
 }
 
@@ -363,13 +420,17 @@ pub(crate) fn probe() -> Result<(), &'static str> {
     if length > MODEL_CAPACITY {
         return Err("Model exceeds the 640 MiB resident memory limit");
     }
-    crate::info!("Loading model into RAM once; subsequent questions do not read model weights from disk.");
+    crate::info!(
+        "Loading model into RAM once; subsequent questions do not read model weights from disk."
+    );
     let mut loaded = 0;
     while loaded < length {
         let count = core::cmp::min(64 * 1024, length - loaded);
         let target = unsafe {
             core::slice::from_raw_parts_mut(
-                (core::ptr::addr_of_mut!(MODEL_BYTES) as *mut u8).add(loaded), count)
+                (core::ptr::addr_of_mut!(MODEL_BYTES) as *mut u8).add(loaded),
+                count,
+            )
         };
         model_compute::ModelSource::read_exact_at(&mut source, loaded as u64, target)?;
         loaded += count;

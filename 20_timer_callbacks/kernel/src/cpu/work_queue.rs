@@ -5,7 +5,10 @@
 /// Deferred work item executed by the kernel worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Work {
-    Probe { source_cpu: usize, sequence: u64 },
+    Probe {
+        source_cpu: usize,
+        sequence: u64,
+    },
     #[cfg(feature = "bsp_qemu_x86")]
     PowerOff,
 }

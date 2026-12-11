@@ -6,12 +6,12 @@
 
 pub mod acpi;
 pub mod apic;
-#[cfg(feature = "bsp_qemu_x86")]
-mod desktop;
 #[path = "_x86/x86_bsp_console.rs"]
 pub mod console;
 #[path = "_x86/x86_bsp_cpu.rs"]
 pub mod cpu;
+#[cfg(feature = "bsp_qemu_x86")]
+mod desktop;
 #[path = "_x86/x86_bsp_exception.rs"]
 pub mod exception;
 pub mod gdt;

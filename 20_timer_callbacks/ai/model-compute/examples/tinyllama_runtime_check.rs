@@ -74,9 +74,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut output = [0; 65536];
     let used = if coding {
         let reply = tinyllama_runtime::answer_coding_observed(
-            &mut source, &merges, &prompt, count, &mut output, |_, _, _| true,
-        ).map_err(|error| format!("inference failed: {error:?}"))?;
-        if reply.token_limit_reached { eprintln!("Reply reached token limit; may be incomplete"); }
+            &mut source,
+            &merges,
+            &prompt,
+            count,
+            &mut output,
+            |_, _, _| true,
+        )
+        .map_err(|error| format!("inference failed: {error:?}"))?;
+        if reply.token_limit_reached {
+            eprintln!("Reply reached token limit; may be incomplete");
+        }
         reply.bytes
     } else {
         tinyllama_runtime::answer(&mut source, &merges, &prompt, count, &mut output)

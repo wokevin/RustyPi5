@@ -56,14 +56,24 @@ fn coding_requests_validate_before_accessing_model() {
     for (prompt, tokens) in [("", 1), ("hello", 0), ("hello", 257)] {
         assert_eq!(
             model_compute::tinyllama_runtime::answer_coding_observed(
-                &mut source, &[], prompt, tokens, &mut output, |_, _, _| true,
+                &mut source,
+                &[],
+                prompt,
+                tokens,
+                &mut output,
+                |_, _, _| true,
             ),
             Err(Error::InvalidRequest)
         );
     }
     assert_eq!(
         model_compute::tinyllama_runtime::answer_coding_observed(
-            &mut source, &[], &"a".repeat(513), 1, &mut output, |_, _, _| true,
+            &mut source,
+            &[],
+            &"a".repeat(513),
+            1,
+            &mut output,
+            |_, _, _| true,
         ),
         Err(Error::InvalidRequest)
     );

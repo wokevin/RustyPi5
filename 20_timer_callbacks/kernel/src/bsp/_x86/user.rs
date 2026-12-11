@@ -873,9 +873,13 @@ extern "C" fn user_shell_entry() -> ! {
                 while end > start && line.add(end - 1).read() == b' ' {
                     end -= 1;
                 }
-                if len == 7 && line.read() == b'd' && line.add(1).read() == b'e'
-                    && line.add(2).read() == b's' && line.add(3).read() == b'k'
-                    && line.add(4).read() == b't' && line.add(5).read() == b'o'
+                if len == 7
+                    && line.read() == b'd'
+                    && line.add(1).read() == b'e'
+                    && line.add(2).read() == b's'
+                    && line.add(3).read() == b'k'
+                    && line.add(4).read() == b't'
+                    && line.add(5).read() == b'o'
                     && line.add(6).read() == b'p'
                 {
                     user_syscall(crate::user::SYS_DESKTOP, 0, 0);

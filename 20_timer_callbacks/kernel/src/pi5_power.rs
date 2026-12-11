@@ -3,9 +3,9 @@
 //! Pi 5 firmware-mediated system power-off.
 
 use core::sync::atomic::{AtomicBool, Ordering};
-use libkernel::{cpu, device_tree::DeviceTree, memory};
 #[cfg(not(feature = "pi5_nvme_root"))]
 use libkernel::console;
+use libkernel::{cpu, device_tree::DeviceTree, memory};
 
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
 #[cfg(not(feature = "pi5_nvme_root"))]
@@ -45,7 +45,10 @@ pub unsafe fn discover() -> Result<(), &'static str> {
     )?;
     let bytes = core::slice::from_raw_parts(address.as_usize() as *const u8, size as usize);
     let tree = DeviceTree::parse(bytes).map_err(|_| "Invalid firmware device tree")?;
-    if !tree.has_pi5_psci_smc().map_err(|_| "Invalid Pi 5 PSCI firmware node")? {
+    if !tree
+        .has_pi5_psci_smc()
+        .map_err(|_| "Invalid Pi 5 PSCI firmware node")?
+    {
         return Err("Firmware tree does not advertise a Pi 5 PSCI SMC interface");
     }
     let version = call(PSCI_VERSION, 0);
@@ -96,8 +99,11 @@ pub fn serial_console() -> ! {
         let mut invalid = false;
         loop {
             let character = console.read_char();
-            if character == '\n' { break; }
-            if !character.is_ascii() || !((' '..='~').contains(&character)) || length == input.len() {
+            if character == '\n' {
+                break;
+            }
+            if !character.is_ascii() || !((' '..='~').contains(&character)) || length == input.len()
+            {
                 invalid = true;
             } else if !invalid {
                 input[length] = character as u8;

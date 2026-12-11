@@ -121,8 +121,18 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
         logits: &mut [f32],
         work: &mut Workspace<'_>,
     ) -> Result<usize, Error<S::Error>> {
-        self.generate_greedy_observed(prompt, end_token, max_new_tokens, output_tokens,
-            cos, sin, state, logits, work, |_, _| true)
+        self.generate_greedy_observed(
+            prompt,
+            end_token,
+            max_new_tokens,
+            output_tokens,
+            cos,
+            sin,
+            state,
+            logits,
+            work,
+            |_, _| true,
+        )
     }
 
     /// Generate with progress callbacks during token evaluation and after output tokens.
@@ -302,9 +312,9 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
         if self.position >= self.context
             || token >= config.vocabulary_size
             || state.len() != config.embedding_length as usize
-            || logits
-                .as_ref()
-                .map_or(false, |values| values.len() != config.vocabulary_size as usize)
+            || logits.as_ref().map_or(false, |values| {
+                values.len() != config.vocabulary_size as usize
+            })
         {
             return Err(Error::InvalidDimensions);
         }

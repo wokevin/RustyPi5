@@ -248,8 +248,15 @@ fn decoder_produces_distinct_next_token_logits_and_resets_after_failure() {
         decoder.reset();
         let mut events = Vec::new();
         let result = decoder.generate_greedy_observed(
-            &[0], Some(1), 2, &mut generated, &mut cos, &mut sin,
-            &mut state, &mut logits, &mut work,
+            &[0],
+            Some(1),
+            2,
+            &mut generated,
+            &mut cos,
+            &mut sin,
+            &mut state,
+            &mut logits,
+            &mut work,
             |processed, tokens| {
                 events.push((processed, tokens.to_vec()));
                 tokens.is_empty()
@@ -272,8 +279,15 @@ fn decoder_produces_distinct_next_token_logits_and_resets_after_failure() {
         let mut prompt_events = Vec::new();
         decoder
             .generate_greedy_observed(
-                &[0, 1], None, 1, &mut generated, &mut cos, &mut sin,
-                &mut state, &mut logits, &mut work,
+                &[0, 1],
+                None,
+                1,
+                &mut generated,
+                &mut cos,
+                &mut sin,
+                &mut state,
+                &mut logits,
+                &mut work,
                 |processed, tokens| {
                     prompt_events.push((processed, tokens.to_vec()));
                     true
@@ -281,16 +295,36 @@ fn decoder_produces_distinct_next_token_logits_and_resets_after_failure() {
             )
             .unwrap();
         assert_eq!(logits, expected_logits);
-        assert_eq!(prompt_events, vec![(0, vec![]), (1, vec![]), (1, vec![]), (2, vec![]), (2, vec![1])]);
+        assert_eq!(
+            prompt_events,
+            vec![
+                (0, vec![]),
+                (1, vec![]),
+                (1, vec![]),
+                (2, vec![]),
+                (2, vec![1])
+            ]
+        );
 
         decoder.reset();
         let interrupted = decoder.generate_greedy_observed(
-            &[0], None, 1, &mut generated, &mut cos, &mut sin,
-            &mut state, &mut logits, &mut work, |_, _| false,
+            &[0],
+            None,
+            1,
+            &mut generated,
+            &mut cos,
+            &mut sin,
+            &mut state,
+            &mut logits,
+            &mut work,
+            |_, _| false,
         );
         assert_eq!(interrupted, Err(DecoderError::Cancelled));
         assert_eq!(decoder.position(), 0);
-        assert_eq!(decoder.evaluate(0, &cos, &sin, &mut state, &mut logits, &mut work), Err(DecoderError::ResetRequired));
+        assert_eq!(
+            decoder.evaluate(0, &cos, &sin, &mut state, &mut logits, &mut work),
+            Err(DecoderError::ResetRequired)
+        );
 
         decoder.reset();
         assert_eq!(

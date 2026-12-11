@@ -223,7 +223,9 @@ impl TextConsole {
     }
 
     #[cfg(feature = "bsp_qemu_x86")]
-    pub(super) fn dimensions(&self) -> (u32, u32) { (self.info.width, self.info.height) }
+    pub(super) fn dimensions(&self) -> (u32, u32) {
+        (self.info.width, self.info.height)
+    }
 
     #[cfg(feature = "bsp_qemu_x86")]
     pub(super) fn reset(&mut self) {
@@ -240,7 +242,11 @@ impl TextConsole {
                 for row in 0..14 {
                     for col in 0..10 {
                         if old_x + col < self.info.width && old_y + row < self.info.height {
-                            self.pixel(old_x + col, old_y + row, self.cursor_background[(row * 10 + col) as usize]);
+                            self.pixel(
+                                old_x + col,
+                                old_y + row,
+                                self.cursor_background[(row * 10 + col) as usize],
+                            );
                         }
                     }
                 }
@@ -249,12 +255,14 @@ impl TextConsole {
         for row in 0..14 {
             for col in 0..10 {
                 if x + col < self.info.width && y + row < self.info.height {
-                    let offset = (y + row) as usize * self.info.pixels_per_scan_line as usize + (x + col) as usize;
+                    let offset = (y + row) as usize * self.info.pixels_per_scan_line as usize
+                        + (x + col) as usize;
                     // The framebuffer geometry is validated when the console is created.
-                    self.cursor_background[(row * 10 + col) as usize] = unsafe {
-                        (self.info.base as *const u32).add(offset).read_volatile()
-                    };
-                    if col < 3 || row < 3 { self.pixel(x + col, y + row, 0x00ff_ffff); }
+                    self.cursor_background[(row * 10 + col) as usize] =
+                        unsafe { (self.info.base as *const u32).add(offset).read_volatile() };
+                    if col < 3 || row < 3 {
+                        self.pixel(x + col, y + row, 0x00ff_ffff);
+                    }
                 }
             }
         }
@@ -284,11 +292,15 @@ impl TextConsole {
         };
         for (index, &byte) in bytes.iter().enumerate() {
             let start = x.saturating_add((index as u32).saturating_mul(Self::CELL_WIDTH));
-            if start >= self.info.width { break; }
+            if start >= self.info.width {
+                break;
+            }
             let rows = glyph(byte);
             for py in 0..18u32 {
                 let row = y.saturating_add(py);
-                if row >= self.info.height { break; }
+                if row >= self.info.height {
+                    break;
+                }
                 for px in 0..10u32 {
                     let col = start.saturating_add(px);
                     if col < self.info.width && rows[(py / 2) as usize] & (1 << (4 - px / 2)) != 0 {

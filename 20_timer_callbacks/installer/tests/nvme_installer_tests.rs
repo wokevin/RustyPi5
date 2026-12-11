@@ -377,8 +377,12 @@ fn root_shutdown_flush_reports_failure_and_invalidates_the_session() {
     install(&mut device, &kernel_payload(64)).unwrap();
     {
         let mut session = RootSession::mount(&mut device).unwrap();
-        session.execute(b"mkfile", b"shutdown-note", |_| {}).unwrap();
-        session.execute(b"writefile", b"shutdown-note saved", |_| {}).unwrap();
+        session
+            .execute(b"mkfile", b"shutdown-note", |_| {})
+            .unwrap();
+        session
+            .execute(b"writefile", b"shutdown-note saved", |_| {})
+            .unwrap();
         session.flush_for_shutdown().unwrap();
     }
     device.fail_flush = Some(device.flushes + 2);
@@ -386,12 +390,19 @@ fn root_shutdown_flush_reports_failure_and_invalidates_the_session() {
         let mut session = RootSession::mount(&mut device).unwrap();
         assert_eq!(session.flush_for_shutdown(), Err("injected flush failure"));
         assert!(session.failed());
-        assert_eq!(session.flush_for_shutdown(), Err("Filesystem device requires reboot and recovery"));
+        assert_eq!(
+            session.flush_for_shutdown(),
+            Err("Filesystem device requires reboot and recovery")
+        );
     }
     device.fail_flush = None;
     let mut session = RootSession::mount(&mut device).unwrap();
     let mut output = Vec::new();
-    session.execute(b"cat", b"shutdown-note", |bytes| output.extend_from_slice(bytes)).unwrap();
+    session
+        .execute(b"cat", b"shutdown-note", |bytes| {
+            output.extend_from_slice(bytes)
+        })
+        .unwrap();
     assert_eq!(output, b"saved");
 }
 

@@ -144,7 +144,11 @@ fn llama_with_profile(
     for layer in 0..2 {
         let prefix = format!("blk.{layer}.");
         tensors.extend([
-            (format!("{prefix}attn_norm.weight"), vec![embedding as u64], 0),
+            (
+                format!("{prefix}attn_norm.weight"),
+                vec![embedding as u64],
+                0,
+            ),
             (
                 format!("{prefix}attn_q.weight"),
                 vec![embedding as u64, embedding as u64],
@@ -165,7 +169,11 @@ fn llama_with_profile(
                 vec![embedding as u64, embedding as u64],
                 8,
             ),
-            (format!("{prefix}ffn_norm.weight"), vec![embedding as u64], 1),
+            (
+                format!("{prefix}ffn_norm.weight"),
+                vec![embedding as u64],
+                1,
+            ),
             (
                 format!("{prefix}ffn_gate.weight"),
                 vec![embedding as u64, feed_forward as u64],
@@ -207,7 +215,9 @@ fn accepts_q6_k_output_projection_with_256_aligned_input_width() {
     let input = llama_with_profile(None, None, 256, 512, 14);
     let mut source = Bytes(&input);
     let (metadata, config) = inspect_llama(&mut source, |_| {}).unwrap();
-    assert!(model_format::inspect_llama_tensors(&mut source, &metadata, &config, &mut [0; 2]).is_ok());
+    assert!(
+        model_format::inspect_llama_tensors(&mut source, &metadata, &config, &mut [0; 2]).is_ok()
+    );
 }
 
 #[test]

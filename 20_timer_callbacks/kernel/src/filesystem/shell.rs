@@ -49,7 +49,9 @@ pub fn init() -> Result<(), &'static str> {
 pub(crate) fn flush_for_shutdown() -> Result<(), &'static str> {
     SESSION.lock(|session| {
         let session = session.as_mut().ok_or("Filesystem not mounted")?;
-        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
+        if !session.valid {
+            return Err("Filesystem requires reboot and recovery");
+        }
         super::SectorRead::flush_data(&mut session.disk)
     })
 }
@@ -72,7 +74,9 @@ fn emit(bytes: &[u8]) {
 pub fn list_directory(path: &[u8], output: &mut [u8]) -> Result<usize, &'static str> {
     SESSION.lock(|session| {
         let session = session.as_mut().ok_or("Filesystem not mounted")?;
-        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
+        if !session.valid {
+            return Err("Filesystem requires reboot and recovery");
+        }
         let Session { disk, fs, cwd, .. } = session;
         let inode = fs.lookup(disk, *cwd, path, USER)?;
         let mut used = 0;
@@ -85,7 +89,9 @@ pub fn list_directory(path: &[u8], output: &mut [u8]) -> Result<usize, &'static 
                 overflow = true;
             }
         })?;
-        if overflow { return Err("Directory listing exceeds desktop capacity"); }
+        if overflow {
+            return Err("Directory listing exceeds desktop capacity");
+        }
         Ok(used)
     })
 }
@@ -107,12 +113,23 @@ pub fn read_file(path: &[u8], output: &mut [u8]) -> Result<usize, &'static str> 
 
 /// Save an explicitly approved user-workspace replacement only if its source is unchanged.
 /// A failed commit invalidates the session until journal recovery on reboot.
-pub(crate) fn approve_file_proposal(path: &[u8], original: &[u8], replacement: &[u8]) -> Result<(), &'static str> {
+pub(crate) fn approve_file_proposal(
+    path: &[u8],
+    original: &[u8],
+    replacement: &[u8],
+) -> Result<(), &'static str> {
     super::assistant_file_proposal::check_path(path)?;
     SESSION.lock(|session| {
         let session = session.as_mut().ok_or("Filesystem not mounted")?;
-        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
-        let Session { disk, fs, cwd, valid } = session;
+        if !session.valid {
+            return Err("Filesystem requires reboot and recovery");
+        }
+        let Session {
+            disk,
+            fs,
+            cwd,
+            valid,
+        } = session;
         let inode = fs.lookup(disk, *cwd, path, USER)?;
         let mut current = [0; super::write_file::MAX_FILE_SIZE];
         let length = fs.read_file(disk, inode, USER, &mut current)?;
@@ -121,8 +138,11 @@ pub(crate) fn approve_file_proposal(path: &[u8], original: &[u8], replacement: &
         }
         disk.check_writable(fs.start)?;
         let transaction = super::write_file::prepare(fs, disk, *cwd, path, replacement, USER)?;
-        if let Err(error) = disk.commit(fs.start, fs.start + fs.blocks * 8,
-            &transaction.changes[..transaction.count]) {
+        if let Err(error) = disk.commit(
+            fs.start,
+            fs.start + fs.blocks * 8,
+            &transaction.changes[..transaction.count],
+        ) {
             *valid = false;
             return Err(error);
         }

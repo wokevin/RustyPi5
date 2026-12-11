@@ -18,10 +18,10 @@
 
 extern crate alloc;
 
-#[cfg(feature = "pi5_nvme_root")]
-mod pi5_root_console;
 #[cfg(feature = "bsp_rpi5")]
 mod pi5_power;
+#[cfg(feature = "pi5_nvme_root")]
+mod pi5_root_console;
 
 use libkernel::{bsp, cpu, driver, exception, info, memory, state, time};
 
@@ -383,7 +383,10 @@ fn kernel_main() -> ! {
     }
     #[cfg(all(feature = "bsp_rpi5", not(feature = "pi5_nvme_root")))]
     pi5_power::serial_console();
-    #[cfg(all(not(feature = "bsp_qemu_x86"), not(all(feature = "bsp_rpi5", not(feature = "pi5_nvme_root")))))]
+    #[cfg(all(
+        not(feature = "bsp_qemu_x86"),
+        not(all(feature = "bsp_rpi5", not(feature = "pi5_nvme_root")))
+    ))]
     {
         info!("Echoing input now");
         cpu::wait_forever();

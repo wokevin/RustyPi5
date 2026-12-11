@@ -89,7 +89,15 @@ fn q6_k_mixed_blocks_match_scalar_embedding_products() {
     let mut embedding = vec![0.0; width];
     let mut scratch = vec![0; 3 * 210];
     for (row, result) in expected.iter_mut().enumerate() {
-        read_token_embedding(&mut source, 0, &tensor, row as u64, &mut embedding, &mut scratch).unwrap();
+        read_token_embedding(
+            &mut source,
+            0,
+            &tensor,
+            row as u64,
+            &mut embedding,
+            &mut scratch,
+        )
+        .unwrap();
         for (weight, value) in embedding.iter().zip(&input) {
             *result += weight * value;
         }
