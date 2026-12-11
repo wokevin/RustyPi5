@@ -157,6 +157,8 @@ pub fn silu_product(gate: &[f32], up: &[f32], output: &mut [f32]) -> Result<(), 
 /// entries, in chronological order, after applying RoPE to keys and queries.
 /// Scratch slices hold one value per cached token. Validation failures do not
 /// write output, but arithmetic failures can leave a partial result.
+// Dimensions and independent caller-owned buffers are part of the numerical contract.
+#[allow(clippy::too_many_arguments)]
 pub fn grouped_attention(
     query: &[f32],
     keys: &[f32],
@@ -202,14 +204,14 @@ pub fn grouped_attention(
     for head in 0..query_heads {
         let q = &query[head * head_width..(head + 1) * head_width];
         let kv_head = head / group;
-        for position in 0..tokens {
+        for (position, score) in scores.iter_mut().take(tokens).enumerate() {
             let start = position * kv_width + kv_head * head_width;
             let mut dot = 0.0;
             for i in 0..head_width {
                 dot += q[i] * keys[start + i];
             }
-            scores[position] = dot * scale;
-            if !scores[position].is_finite() {
+            *score = dot * scale;
+            if !score.is_finite() {
                 return Err(Error::NonFiniteResult);
             }
         }

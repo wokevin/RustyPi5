@@ -11,17 +11,29 @@ use core::fmt::{self, Write};
 
 /// Temporary buffers for one layer. Sizes are specified on [`step`].
 pub struct Workspace<'a> {
+    /// Loaded normalization weights, with embedding width.
     pub norm_weights: &'a mut [f32],
+    /// Normalized state, with embedding width.
     pub normalized: &'a mut [f32],
+    /// Query projection, with embedding width.
     pub query: &'a mut [f32],
+    /// Key projection, with KV width.
     pub key: &'a mut [f32],
+    /// Value projection, with KV width.
     pub value: &'a mut [f32],
+    /// Attention result, with embedding width.
     pub attention: &'a mut [f32],
+    /// Residual projection scratch, with embedding width.
     pub projection: &'a mut [f32],
+    /// Feed-forward gate, with feed-forward width.
     pub gate: &'a mut [f32],
+    /// Feed-forward up projection, with feed-forward width.
     pub up: &'a mut [f32],
+    /// Attention scores, with at least one entry per cached token.
     pub scores: &'a mut [f32],
+    /// Attention probabilities, with at least one entry per cached token.
     pub probabilities: &'a mut [f32],
+    /// Byte scratch large enough for the largest matrix row and norm vector.
     pub tensor_scratch: &'a mut [u8],
 }
 
@@ -93,6 +105,8 @@ fn add_residual<E>(state: &mut [f32], delta: &[f32]) -> Result<(), Error<E>> {
 /// error can occur after they have been partially updated. The catalog and stable
 /// source must describe the same validated model; this does not implement model
 /// tokenization, factor generation, sampling, or a full inference session.
+// Independent caller-owned buffers keep allocation and cache ownership explicit.
+#[allow(clippy::too_many_arguments)]
 pub fn step<S: ModelSource>(
     source: &mut S,
     catalog: &Catalog<'_>,

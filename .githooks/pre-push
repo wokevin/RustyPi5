@@ -1,0 +1,66 @@
+#!/usr/bin/env -S python
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+"""Require portable unit and integration tests before pushing to master."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def master_revisions(lines):
+    """Return unique non-deletion revisions targeting remote master."""
+    revisions = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) != 4:
+            raise ValueError("Invalid pre-push ref update")
+        _, revision, remote_ref, _ = fields
+        if remote_ref == "refs/heads/master" and set(revision) != {"0"}:
+            if revision not in revisions:
+                revisions.append(revision)
+    return revisions
+
+
+def check_revision(root, revision):
+    """Run existing suites in an isolated worktree of the pushed commit."""
+    with tempfile.TemporaryDirectory(prefix="rustypi5-pre-push-") as temporary:
+        checkout = Path(temporary) / "checkout"
+        subprocess.run(["git", "worktree", "add", "--detach", str(checkout), revision],
+                       cwd=root, check=True)
+        try:
+            dispatcher = checkout / "20_timer_callbacks" / "tools" / "run_test_suite.py"
+            if not dispatcher.is_file():
+                raise RuntimeError("Pushed revision has no RustyPi5 test dispatcher")
+            env = os.environ.copy()
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            for suite in ("unit", "integration"):
+                print(f"pre-push: testing {revision} ({suite})", flush=True)
+                subprocess.run([sys.executable, "-B", str(dispatcher), suite],
+                               cwd=checkout, env=env, check=True)
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", str(checkout)],
+                           cwd=root, check=True)
+
+
+def main():
+    """Validate requested master updates; failures abort the push."""
+    try:
+        revisions = master_revisions(sys.stdin)
+        if not revisions:
+            return 0
+        result = subprocess.run(["git", "rev-parse", "--show-toplevel"],
+                                stdout=subprocess.PIPE, check=True)
+        root = Path(os.fsdecode(result.stdout.strip()))
+        for revision in revisions:
+            check_revision(root, revision)
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(f"pre-push: push blocked: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

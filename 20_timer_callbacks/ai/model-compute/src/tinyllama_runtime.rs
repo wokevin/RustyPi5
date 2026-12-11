@@ -20,23 +20,36 @@ const CODING_CONTEXT: &str = "RustyPi5 is a bare-metal Raspberry Pi OS without R
 /// A generated reply and whether generation stopped at its token budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reply {
+    /// Number of decoded bytes written to the output buffer.
     pub bytes: usize,
+    /// The token budget was exhausted; the reply may be incomplete.
     pub token_limit_reached: bool,
 }
 
 /// Errors leave the output unspecified; callers must discard it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    /// Request text, token budget, or output storage is outside supported bounds.
     InvalidRequest,
+    /// Model dimensions do not match the supported TinyLlama configuration.
     UnsupportedModel,
+    /// A runtime buffer could not be allocated.
     OutOfMemory,
+    /// Model metadata or tensor inventory could not be validated.
     ModelInventory,
+    /// Model vocabulary could not be loaded or materialized.
     Vocabulary,
+    /// The tokenizer sidecar could not be validated against the vocabulary.
     MergeTable,
+    /// Tokenizer construction or prompt encoding failed.
     Tokenizer,
+    /// Prompt and reply budget exceed the supported context length.
     ContextTooLong,
+    /// The observer requested cancellation.
     Cancelled,
+    /// Decoder setup or transformer evaluation failed.
     Generation,
+    /// Generated tokens could not be decoded into the supplied output storage.
     Output,
 }
 

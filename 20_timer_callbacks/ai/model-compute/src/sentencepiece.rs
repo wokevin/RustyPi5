@@ -122,8 +122,11 @@ pub struct TrieEdge {
 /// One BPE merge from the matching tokenizer, sorted by `(left, right)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BpeMerge {
+    /// Vocabulary ID of the left token.
     pub left: u32,
+    /// Vocabulary ID of the right token.
     pub right: u32,
+    /// Merge priority; lower ranks are applied first.
     pub rank: u32,
 }
 
@@ -639,6 +642,8 @@ impl<'v, 'w> Tokenizer<'v, 'w> {
         Ok(used)
     }
 
+    // Scratch buffers remain independently owned by the caller.
+    #[allow(clippy::too_many_arguments)]
     fn encode_inner(
         &self,
         input: &str,

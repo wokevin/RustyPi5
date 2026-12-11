@@ -7,9 +7,13 @@ use crate::sentencepiece::{BpeMerge, VocabularyEntry};
 /// A sidecar is malformed, does not match the model, or exceeds the supplied buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    /// The sidecar header or record encoding is malformed or truncated.
     InvalidFormat,
+    /// The sidecar vocabulary differs from the model vocabulary.
     VocabularyMismatch,
+    /// Caller-provided merge or rank storage is too small.
     BufferTooSmall,
+    /// Merge pairs or ranks are invalid, duplicated, or out of order.
     InvalidMerges,
 }
 

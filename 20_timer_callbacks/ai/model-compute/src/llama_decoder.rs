@@ -107,6 +107,8 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
     /// `cos` and `sin` need `head_width / 2` elements; `state` and `logits` need
     /// the model embedding and vocabulary lengths. On failure, the decoder may
     /// require reset, and `output_tokens` may contain a generated prefix.
+    // Independent caller-owned buffers preserve the allocation-free decoder API.
+    #[allow(clippy::too_many_arguments)]
     pub fn generate_greedy(
         &mut self,
         prompt: &[u32],
@@ -128,6 +130,8 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
     /// The callback receives the number of completed prompt tokens and the
     /// generated token prefix. Returning false cancels between layers or tokens;
     /// cancellation during a token poisons the decoder until reset.
+    // Matches generate_greedy's caller-buffered contract, with an observer.
+    #[allow(clippy::too_many_arguments)]
     pub fn generate_greedy_observed<F>(
         &mut self,
         prompt: &[u32],
