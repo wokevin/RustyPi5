@@ -22,3 +22,8 @@ Shims/hyperv-shim/boot.vhdx
 
 # Persistent QEMU filesystem disk, deliberately outside Cargo's target directory.
 20_timer_callbacks/rustypi5.img
+
+# Keep model weights and prepared model disks local; sources are in MODEL-README.md.
+20_timer_callbacks/ai/models/*.gguf
+20_timer_callbacks/ai/models/*.safetensors
+20_timer_callbacks/ai/models/*.img
