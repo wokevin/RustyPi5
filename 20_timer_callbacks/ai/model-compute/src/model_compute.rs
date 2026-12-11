@@ -5,7 +5,13 @@
 //! Scalar transformer primitives for quantized matrix-vector multiplication and RMS normalization.
 //!
 //! GGUF tensor rows can also be read from a caller-provided random-access source.
-//! These primitives are not a complete model loader or inference runtime.
+//! The TinyLlama runtime provides bounded single-turn text generation.
+
+extern crate alloc;
+
+#[cfg(all(feature = "qemu_x86_sse", target_arch = "x86_64"))]
+#[path = "quantized_x86.rs"]
+mod quantized_x86;
 
 #[path = "llama_decoder.rs"]
 pub mod llama_decoder;
@@ -19,6 +25,8 @@ pub mod llama_tensor_catalog;
 pub mod sentencepiece;
 #[path = "tinyllama_merge_table.rs"]
 pub mod tinyllama_merge_table;
+#[path = "tinyllama_runtime.rs"]
+pub mod tinyllama_runtime;
 
 const BLOCK_ELEMENTS: usize = 32;
 const Q6_K_BLOCK_ELEMENTS: usize = 256;
@@ -34,6 +42,16 @@ pub enum WeightFormat {
     /// A Q6_K block with 256 weights, packed values, 16 subscales and a binary16 scale.
     #[allow(non_camel_case_types)]
     Q6_K,
+}
+
+impl WeightFormat {
+    fn block_layout(self) -> (usize, usize) {
+        match self {
+            Self::Q4_0 => (BLOCK_ELEMENTS, 18),
+            Self::Q8_0 => (BLOCK_ELEMENTS, 34),
+            Self::Q6_K => (Q6_K_BLOCK_ELEMENTS, Q6_K_BLOCK_BYTES),
+        }
+    }
 }
 
 /// Invalid dimensions, lengths, parameters, inputs or arithmetic results.
@@ -264,19 +282,17 @@ fn q6_k_dequantize(block: &[u8], output: &mut [f32]) {
 /// weight length is required. Invalid dimensions, sizes, or non-finite inputs
 /// leave `output` unchanged.
 /// Finite inputs can still overflow during arithmetic; IEEE floating-point
-/// results are returned without clamping. This scalar implementation is not
-/// optimized and does not establish support for an entire model architecture.
+/// results are returned without clamping. The opt-in `qemu_x86_sse` feature uses
+/// SSE2 for Q4_0 and Q6_K on supported x86_64 callers, otherwise scalar arithmetic.
+/// SIMD sums use a different reduction order and can differ in rounding or overflow.
+/// These primitives do not establish support for an entire model architecture.
 pub fn matvec(
     format: WeightFormat,
     weights: &[u8],
     input: &[f32],
     output: &mut [f32],
 ) -> Result<(), Error> {
-    let (block_elements, block_bytes) = match format {
-        WeightFormat::Q4_0 => (BLOCK_ELEMENTS, 18),
-        WeightFormat::Q8_0 => (BLOCK_ELEMENTS, 34),
-        WeightFormat::Q6_K => (Q6_K_BLOCK_ELEMENTS, Q6_K_BLOCK_BYTES),
-    };
+    let (block_elements, block_bytes) = format.block_layout();
     if input.is_empty() || input.len() % block_elements != 0 || output.is_empty() {
         return Err(Error::InvalidDimensions);
     }
@@ -293,19 +309,37 @@ pub fn matvec(
     if input.iter().any(|value| !value.is_finite()) {
         return Err(Error::NonFiniteInput);
     }
+    matvec_rows(format, weights, input, output, row_bytes)
+}
+
+// Callers validate matrix dimensions, exact row sizes and finite activations.
+// Scales are checked here before any output row is modified.
+fn matvec_rows(
+    format: WeightFormat,
+    weights: &[u8],
+    input: &[f32],
+    output: &mut [f32],
+    row_bytes: usize,
+) -> Result<(), Error> {
+    let (block_elements, block_bytes) = format.block_layout();
     for block in weights.chunks_exact(block_bytes) {
         let scale_offset = if format == WeightFormat::Q6_K { 208 } else { 0 };
-        let scale = half_to_f32(u16::from_le_bytes([
+        let scale_bits = u16::from_le_bytes([
             block[scale_offset],
             block[scale_offset + 1],
-        ]));
-        if !scale.is_finite() {
+        ]);
+        if scale_bits & 0x7c00 == 0x7c00 {
             return Err(Error::NonFiniteInput);
         }
     }
     for (row, result) in output.iter_mut().enumerate() {
         let mut sum = 0.0f32;
         let row_data = &weights[row * row_bytes..(row + 1) * row_bytes];
+        #[cfg(all(feature = "qemu_x86_sse", target_arch = "x86_64"))]
+        if let Some(value) = quantized_x86::row(format, row_data, input) {
+            *result = value;
+            continue;
+        }
         for (block_index, block) in row_data.chunks_exact(block_bytes).enumerate() {
             let scale_offset = if format == WeightFormat::Q6_K { 208 } else { 0 };
             let scale = half_to_f32(u16::from_le_bytes([
@@ -452,12 +486,13 @@ fn quantized_tensor_layout<E>(
     width: usize,
     rows: Option<u64>,
 ) -> Result<(WeightFormat, usize, u64), TensorError<E>> {
-    let (format, block_elements, block_bytes) = match tensor.kind {
-        2 => (WeightFormat::Q4_0, BLOCK_ELEMENTS, 18usize),
-        8 => (WeightFormat::Q8_0, BLOCK_ELEMENTS, 34usize),
-        14 => (WeightFormat::Q6_K, Q6_K_BLOCK_ELEMENTS, Q6_K_BLOCK_BYTES),
+    let format = match tensor.kind {
+        2 => WeightFormat::Q4_0,
+        8 => WeightFormat::Q8_0,
+        14 => WeightFormat::Q6_K,
         kind => return Err(TensorError::UnsupportedType(kind)),
     };
+    let (block_elements, block_bytes) = format.block_layout();
     if tensor.dimensions.len() != 2
         || width == 0
         || width % block_elements != 0
@@ -524,7 +559,7 @@ pub fn matvec_tensor<S: ModelSource>(
         source
             .read_exact_at(position, row_buffer)
             .map_err(TensorError::Source)?;
-        match matvec(format, row_buffer, input, core::slice::from_mut(result)) {
+        match matvec_rows(format, row_buffer, input, core::slice::from_mut(result), row_bytes) {
             Ok(()) => {}
             Err(Error::NonFiniteInput) => return Err(TensorError::NonFiniteInput),
             Err(Error::NonFiniteResult) => return Err(TensorError::NonFiniteResult),

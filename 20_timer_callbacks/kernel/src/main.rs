@@ -20,6 +20,8 @@ extern crate alloc;
 
 #[cfg(feature = "pi5_nvme_root")]
 mod pi5_root_console;
+#[cfg(feature = "bsp_rpi5")]
+mod pi5_power;
 
 use libkernel::{bsp, cpu, driver, exception, info, memory, state, time};
 
@@ -97,6 +99,11 @@ unsafe fn kernel_init() -> ! {
     // Initialize all device drivers.
     driver::driver_manager().init_drivers_and_irqs();
 
+    #[cfg(feature = "bsp_rpi5")]
+    if let Err(error) = pi5_power::discover() {
+        libkernel::warn!("Pi 5 shutdown unavailable: {}", error);
+    }
+
     #[cfg(all(feature = "bsp_rpi5", feature = "pi5_pcie_probe"))]
     let pcie_dma_window = {
         let physical = cpu::firmware_boot_argument();
@@ -137,22 +144,36 @@ unsafe fn kernel_init() -> ! {
     #[cfg(not(feature = "bsp_host"))]
     bsp::memory::mmu::kernel_add_mapping_records_for_precomputed();
 
+    #[cfg(all(feature = "bsp_rpi5", not(feature = "pi5_pcie_probe")))]
+    pi5_power::set_devices_quiesced(true);
     #[cfg(all(
         feature = "bsp_rpi5",
         feature = "pi5_pcie_probe",
         not(feature = "pi5_nvme_root")
     ))]
-    if let Err(message) = bsp::driver::probe_firmware_pcie(pcie_dma_window) {
-        libkernel::warn!("Pi 5 PCIe diagnostic: {}", message);
+    match bsp::driver::probe_firmware_pcie(pcie_dma_window) {
+        Ok(()) => pi5_power::set_devices_quiesced(true),
+        Err(message) => libkernel::warn!("Pi 5 PCIe diagnostic: {}; shutdown disabled", message),
     }
 
     #[cfg(feature = "pi5_nvme_root")]
     {
+        let mut shutdown_requested = false;
         let result = bsp::driver::with_nvme_namespace(pcie_dma_window, &mut |session| {
-            pi5_root_console::run(session)
+            shutdown_requested = pi5_root_console::run(session)?;
+            Ok(())
         });
         match result {
-            Ok(()) => libkernel::info!("NVMe root session stopped; controller shut down."),
+            Ok(()) => {
+                libkernel::info!("NVMe root session stopped; controller shut down.");
+                if shutdown_requested {
+                    libkernel::info!("Requesting Pi 5 firmware power-off");
+                    libkernel::console::console().flush();
+                    if let Err(error) = pi5_power::power_off() {
+                        libkernel::warn!("Shutdown failed: {}", error);
+                    }
+                }
+            }
             Err(error) => libkernel::warn!("NVMe root unavailable or stopped: {}", error),
         }
         cpu::wait_forever();
@@ -360,10 +381,13 @@ fn kernel_main() -> ! {
         bsp::user::launch_on(user_cpu).expect("Cannot launch user shell on secondary CPU");
         cpu::kernel_worker::run(network);
     }
-    #[cfg(not(feature = "bsp_qemu_x86"))]
-    info!("Echoing input now");
-    #[cfg(not(feature = "bsp_qemu_x86"))]
-    cpu::wait_forever();
+    #[cfg(all(feature = "bsp_rpi5", not(feature = "pi5_nvme_root")))]
+    pi5_power::serial_console();
+    #[cfg(all(not(feature = "bsp_qemu_x86"), not(all(feature = "bsp_rpi5", not(feature = "pi5_nvme_root")))))]
+    {
+        info!("Echoing input now");
+        cpu::wait_forever();
+    }
 }
 
 /// Host entry point.

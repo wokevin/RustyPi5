@@ -26,7 +26,9 @@ The launcher creates and reuses a disposable test disk at
 build outputs and logs. Guest writes to this test image persist across restarts;
 it is disposable and must not hold data you need to keep. The existing
 `rustypi5.img` is not used by default. To use it explicitly with snapshot
-protection, run `.\run-qemu.ps1 -UseExistingDisk`.
+protection, run `.\run-qemu.ps1 -UseExistingDisk`. Graphical boots open the
+desktop; choose Terminal or press Esc for the filesystem shell. Use `-Terminal`
+to start at the shell, or `-Headless` for a serial-only launch.
 
 The launcher defaults to four virtual CPUs. CPU 0 is reserved for the kernel;
 user execution requires an online secondary CPU. See [CPU and memory policy](CPU-MEMORY.md).
@@ -555,6 +557,11 @@ an EEPROM boot order that includes NVMe; see the [official NVMe boot documentati
    `exit`, power-cycle, repeat the read and mount confirmations, then run
    `cat install-check`; it should print `persistence-check`. `exit` shuts down
    the NVMe controller and parks the kernel; it does not power off the Pi.
+   The experimental `shutdown` command flushes the root session, stops its NVMe
+   controller, and requests PSCI system-off only if the live Pi 5 firmware tree
+   and PSCI interface pass validation. Failure is reported instead of requesting
+   power-off. This path has not yet been tested on Pi hardware and does not prove
+   storage durability or full board power removal.
 
 The command requires both existing files. It validates the AArch64 Image header,
 DTB header and size, and combined boot-partition capacity before building, and

@@ -208,6 +208,8 @@ pub fn prepare() -> Result<(), &'static str> {
     }
     crate::filesystem::shell::init()?;
     crate::info!("RustyPi5FS mounted; access-based enumeration enabled.");
+    #[cfg(feature = "qemu_model_probe")]
+    crate::filesystem::qemu_model_disk::probe()?;
     install_user_mappings()?;
     unsafe {
         bsp::idt::install_user_syscall_gate(user_syscall_entry as usize);
@@ -400,7 +402,7 @@ pub fn map_device_mmio(base: usize, length: usize) -> Result<(), &'static str> {
     let end = base
         .checked_add(length)
         .ok_or("Device MMIO range overflow")?;
-    // Fixed QEMU PC has 512 MiB RAM; OVMF assigns PCI BARs starting at 2 GiB.
+    // Launcher RAM stays below 2 GiB, where OVMF starts assigning PCI BARs.
     if length != 0x20000
         || base % length != 0
         || base < 0x8000_0000

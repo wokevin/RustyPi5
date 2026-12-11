@@ -49,6 +49,57 @@ fn q4_all_packed_values_match_individual_element_expectations() {
 }
 
 #[test]
+fn q4_scales_and_multiple_blocks_match_scalar_reference() {
+    let scales = [0x0001u16, 0x03ff, 0x0400, 0x3800, 0x3c00, 0xbc00, 0x7bff, 0x8000];
+    let input: Vec<f32> = (0..256).map(|i| (i as f32 - 128.0) / 113.0).collect();
+    let mut weights = Vec::new();
+    let mut expected = 0.0f32;
+    for (block, &bits) in scales.iter().enumerate() {
+        let packed = core::array::from_fn(|i| ((i * 37 + block * 53) & 255) as u8);
+        weights.extend(q4(bits, packed));
+        let scale = match bits {
+            0x0001 => f32::from_bits(0x33800000),
+            0x03ff => f32::from_bits(0x387fc000),
+            0x0400 => f32::from_bits(0x38800000),
+            0x3800 => 0.5,
+            0x3c00 => 1.0,
+            0xbc00 => -1.0,
+            0x7bff => 65504.0,
+            0x8000 => -0.0,
+            _ => unreachable!(),
+        };
+        for i in 0..16 {
+            expected += scale * ((packed[i] & 15) as i32 - 8) as f32 * input[block * 32 + i];
+            expected += scale * ((packed[i] >> 4) as i32 - 8) as f32 * input[block * 32 + i + 16];
+        }
+    }
+    let mut output = [0.0];
+    matvec(WeightFormat::Q4_0, &weights, &input, &mut output).unwrap();
+    assert!((output[0] - expected).abs() <= 1e-5 * expected.abs().max(1.0));
+}
+
+#[cfg(all(feature = "qemu_x86_sse", target_arch = "x86_64"))]
+#[test]
+fn q4_acceleration_restores_floating_point_control() {
+    use core::arch::asm;
+    let mut original = 0u32;
+    let mut observed = 0u32;
+    let weights = q4(0x3c00, [0x99; 16]);
+    let mut output = [0.0];
+    unsafe { asm!("stmxcsr [{}]", in(reg) &mut original, options(nostack, preserves_flags)); }
+    let altered = (original & !0x6000) | 0x2000;
+    unsafe { asm!("ldmxcsr [{}]", in(reg) &altered, options(nostack, preserves_flags)); }
+    let result = matvec(WeightFormat::Q4_0, &weights, &[1.0; 32], &mut output);
+    unsafe {
+        asm!("stmxcsr [{}]", in(reg) &mut observed, options(nostack, preserves_flags));
+        asm!("ldmxcsr [{}]", in(reg) &original, options(nostack, preserves_flags));
+    }
+    result.unwrap();
+    assert_eq!(observed, altered);
+    assert_eq!(output, [32.0]);
+}
+
+#[test]
 fn q8_signed_values_multiple_rows_and_blocks() {
     let mut first = [0i8; 32];
     first[0] = -128;

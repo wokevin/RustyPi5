@@ -233,6 +233,11 @@ impl<'a, D: RootDevice> RootSession<'a, D> {
         self.disk.failed
     }
 
+    /// Flush completed writes before the root device is released for shutdown.
+    pub fn flush_for_shutdown(&mut self) -> Result<(), &'static str> {
+        self.disk.flush()
+    }
+
     /// Run one filesystem command; emitted bytes must be sanitized by the caller.
     pub fn execute(
         &mut self,

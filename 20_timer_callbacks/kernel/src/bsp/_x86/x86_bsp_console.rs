@@ -198,7 +198,7 @@ impl Keyboard {
             if status & 0xC0 != 0 { continue; }
             if status & 0x20 != 0 {
                 #[cfg(feature = "bsp_qemu_x86")]
-                mouse.push(scan);
+                if mouse.push(scan) { break; }
                 continue;
             }
             if self.pause_remaining != 0 {
@@ -273,6 +273,7 @@ impl Keyboard {
                 0x0E => b'\x08',
                 0x0F if desktop_active => b'\t',
                 0x01 if desktop_active => b'\x1b',
+                0x3C if desktop_active => 0x15,
                 0x1C => b'\n',
                 0x39 => b' ',
                 0x1A => {

@@ -32,6 +32,67 @@ An error stops the script and reports its line and category; previous output is
 not rolled back. Script input itself must be at most 4096 bytes, with at most
 126 characters per interactive line. Input that exceeds a limit is discarded.
 
+## Desktop selected-file editing
+
+The QEMU desktop Assistant can propose a replacement for an explicitly selected
+small ASCII file. This is separate from the shell request collector below.
+Boot with `run-qemu.ps1`; graphical launches open the desktop by default. Choose
+Terminal or press Esc to reach the shell; `-Terminal` starts there instead and
+`-Headless` also starts at the shell. Graphical launches open a model picker,
+with the prepared TinyLlama image suggested if present. To bypass the picker,
+pass `-ModelImage <model.gguf-or-prepared-image.img>` or `-NoModel`.
+`-SelectModel` explicitly opens the picker. Noninteractive desktop preparation
+uses the prepared TinyLlama image if no model option is supplied. GGUF selections
+create a new persistent image in `target`. Only the matching TinyLlama model and
+bundled merge sidecar are currently supported, not arbitrary GGUFs.
+Inference runs inside the guest. The launcher prefers WHPX hardware acceleration
+on Windows. No host inference service or host repository access is involved.
+Ordinary Assistant requests include RustyPi5 bare-metal coding guidance and can
+generate up to 256 reply tokens within a 512-token context; a limit warning means
+the answer may be incomplete. TinyLlama can ignore that guidance and invent APIs
+or use unsupported `std` code. Output is unverified and is not compiled or run.
+
+Create `/home/usera/workspace` and a source file using the guest terminal's
+`mkdir`, `mkfile`, and `writefile` commands. In **Files**, open that file and press
+**A**, enter an editing instruction, and press **Enter**. A complete first fenced
+code block becomes the proposed replacement; explanatory text and additional
+examples are excluded. **Tab** switches between the original and proposed file.
+**Enter** on the proposal saves those reviewed bytes; **Esc** discards them.
+Enter while viewing the original does not save. Save rechecks the original bytes
+under the filesystem session lock, then uses the existing journaled replacement
+path. Write failures are shown, and a failed metadata commit requires reboot and
+journal recovery. An approved save is not a successful compile or Git commit.
+
+This initial path accepts files of 1 to 192 bytes, a printable instruction up to
+192 bytes, and a combined request up to 512 bytes. Inference has a total
+512-token context, including up to 64 generated proposal tokens; requests that do not fit
+report an error rather than silently dropping source text. Generation stops at
+the first complete file block. Missing/incomplete blocks, cancellation and errors
+cannot open the save screen. Model output can still be incorrect: review is
+required, and there is no compiler or automated validation in the guest yet.
+
+File selection and saving are confined to `/home/usera/workspace/`; empty, dot,
+parent, backslash, and `kernel`, `boot`, `Shims`, or `.git` path components are
+rejected (protected names are case-insensitive). These are application-level
+restrictions, not a general kernel-code sandbox or an authenticated administrator
+approval boundary. Files must be explicitly created in the guest; repository
+import, multi-file edits, guest Git, automatic tools, and Pi hardware support are
+not implemented by this workflow. The prototype activity log below does not
+record these desktop actions and is not an enforced audit boundary.
+
+The focused checks run from `20_timer_callbacks`:
+
+```powershell
+rustc --edition=2021 --test .\ai\tests\assistant_file_proposal_tests.rs -o .\target\assistant-file-proposal-tests.exe
+.\target\assistant-file-proposal-tests.exe
+.\run-qemu.ps1 -Desktop -PrepareOnly -TestName assistant-edit -ModelImage <prepared-model.img>
+python -B .\ai\tests\integration\qemu_assistant_app_tests.py --boot-image .\target\qemu-test-assistant-edit\rustypi5-test.img --model-image <prepared-model.img> --accelerator auto --timeout 150 --edit
+```
+
+The guest check uses a private disposable image copy, asks the actual model to
+fix a small Rust function, verifies discard versus approval, and checks saved
+bytes after a QEMU power cycle. It does not compile the proposed Rust code.
+
 ## Agent request prototype
 
 The QEMU x86 standard shell supports `agent add <text>` to append a request
@@ -250,7 +311,7 @@ From `20_timer_callbacks`, a separate disposable QEMU image can exercise the
 agent request collector:
 
 ```powershell
-.\run-qemu.ps1 -TestName agent-check -PrepareOnly
+.\run-qemu.ps1 -TestName agent-check -PrepareOnly -Terminal -NoModel
 rustc --edition=2021 --test .\ai\tests\agent_request_tests.rs -o .\target\agent-request-tests.exe
 .\target\agent-request-tests.exe
 python -B .\ai\tests\integration\agent_qemu_tests.py --qemu 'C:\Program Files\qemu\qemu-system-x86_64.exe' --image .\target\qemu-test-agent-check\rustypi5-test.img
@@ -259,7 +320,7 @@ python -B .\ai\tests\integration\agent_qemu_tests.py --qemu 'C:\Program Files\qe
 The guest test boots a temporary copy of that image. For the existing scripting tests:
 
 ```powershell
-.\run-qemu.ps1 -PrepareOnly
+.\run-qemu.ps1 -PrepareOnly -Terminal -NoModel
 python -B .\tests\integration\cpu_boot_smoke.py
 python -B .\tests\integration\script_boot_smoke.py
 New-Item -ItemType Directory -Force .\target\script-tests | Out-Null

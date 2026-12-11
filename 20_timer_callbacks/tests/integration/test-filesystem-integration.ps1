@@ -49,7 +49,7 @@ Push-Location $project
 try {
     $env:PYTHONDONTWRITEBYTECODE = '1'
     Write-Host 'Building guest and creating fresh disposable disk...'
-    & (Join-Path $project 'run-qemu.ps1') -TestName $testName -QemuPath $QemuPath -PrepareOnly
+    & (Join-Path $project 'run-qemu.ps1') -TestName $testName -QemuPath $QemuPath -PrepareOnly -Terminal -NoModel
     Write-Host 'Running disk-image format tests...'
     & $python -m unittest discover -s $PSScriptRoot -p test_disk_image.py -v
     if ($LASTEXITCODE -ne 0) { throw 'Disk-image format tests failed.' }

@@ -107,6 +107,29 @@ fn checks_pi5_compatibility_only_at_root_and_rejects_bad_properties() {
 }
 
 #[test]
+fn selects_only_an_unambiguous_enabled_pi5_psci_smc_interface() {
+    for (board, method, status, duplicates, expected) in [
+        (b"raspberrypi,5-model-b\0".as_slice(), b"smc\0".as_slice(), b"okay\0".as_slice(), false, true),
+        (b"other,board\0".as_slice(), b"smc\0".as_slice(), b"okay\0".as_slice(), false, false),
+        (b"raspberrypi,5-model-b\0".as_slice(), b"hvc\0".as_slice(), b"okay\0".as_slice(), false, false),
+        (b"raspberrypi,5-model-b\0".as_slice(), b"smc\0".as_slice(), b"disabled\0".as_slice(), false, false),
+        (b"raspberrypi,5-model-b\0".as_slice(), b"smc\0".as_slice(), b"okay\0".as_slice(), true, false),
+    ] {
+        let mut stream = Vec::new();
+        node(&mut stream, b""); property(&mut stream, 0, board);
+        for _ in 0..if duplicates { 2 } else { 1 } {
+            node(&mut stream, b"psci");
+            property(&mut stream, 0, b"arm,psci-1.0\0arm,psci-0.2\0");
+            property(&mut stream, 11, method); property(&mut stream, 18, status);
+            word(&mut stream, 2);
+        }
+        word(&mut stream, 2); word(&mut stream, 9);
+        let data = blob(&stream, b"compatible\0method\0status\0");
+        assert_eq!(DeviceTree::parse(&data).unwrap().has_pi5_psci_smc(), Ok(expected));
+    }
+}
+
+#[test]
 fn rejects_all_truncated_prefixes() {
     let data = example();
     for end in 0..data.len() { assert!(DeviceTree::parse(&data[..end]).is_err(), "prefix {end}"); }

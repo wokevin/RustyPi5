@@ -45,7 +45,8 @@ fn emit(bytes: &[u8]) {
 }
 
 /// The session borrows the namespace until the operator stops it or an I/O fails.
-pub fn run(session: &mut bsp::driver::NvmeDeviceSession<'_>) -> Result<(), &'static str> {
+/// Returns true only for an explicitly requested and flushed shutdown.
+pub fn run(session: &mut bsp::driver::NvmeDeviceSession<'_>) -> Result<bool, &'static str> {
     let (serial, namespace) = session.refresh_identity()?;
     let serial_len = serial
         .iter()
@@ -78,7 +79,7 @@ pub fn run(session: &mut bsp::driver::NvmeDeviceSession<'_>) -> Result<(), &'sta
     let mut root = RootSession::mount(session)?;
     libkernel::info!("NVMe root mounted; single user, not an authenticated login.");
     libkernel::info!(
-        "Commands: pwd, ls, cd, cat, mkdir, mkfile, writefile, truncate, mv, rm, rmdir, removedir, recycle, recycle-dir, bin, restore, purge, help, exit"
+        "Commands: pwd, ls, cd, cat, mkdir, mkfile, writefile, truncate, mv, rm, rmdir, removedir, recycle, recycle-dir, bin, restore, purge, help, shutdown, exit"
     );
     let mut input = [0; 8191];
     loop {
@@ -134,9 +135,18 @@ pub fn run(session: &mut bsp::driver::NvmeDeviceSession<'_>) -> Result<(), &'sta
   \x20\x20removedir    Permanently delete an empty directory: removedir <path>\n\
   \x20\x20recycle      Alias for rm: recycle <path>\n\
   \x20\x20recycle-dir  Alias for rmdir: recycle-dir <path>\n\
+  \x20\x20shutdown     Flush storage and power off\n\
   \x20\x20exit         Leave the root console\n",
             ),
-            (b"exit", true) => return Ok(()),
+            (b"shutdown", true) => {
+                if !crate::pi5_power::available() {
+                    libkernel::warn!("Shutdown unavailable: firmware power-off not verified");
+                } else {
+                    root.flush_for_shutdown()?;
+                    return Ok(true);
+                }
+            }
+            (b"exit", true) => return Ok(false),
             _ => {
                 if let Err(error) = root.execute(command, args, emit) {
                     libkernel::warn!("Filesystem: {}", error);

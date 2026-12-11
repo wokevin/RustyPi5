@@ -33,8 +33,9 @@ MEMORY
 {
 	AP_BOOT    (rw)  : ORIGIN = 0x7000, LENGTH = 4K
 	TRAMPOLINE (rwx) : ORIGIN = 0x8000, LENGTH = 4K
-	RAM        (rwx) : ORIGIN = DEFINED(__kernel_load_addr) ? __kernel_load_addr : 0x800000, LENGTH = 32M
+	RAM        (rwx) : ORIGIN = DEFINED(__kernel_load_addr) ? __kernel_load_addr : 0x800000, LENGTH = DEFINED(__kernel_load_addr) ? 48M : 32M
 	USER       (rwx) : ORIGIN = 0x10000000, LENGTH = 2M
+	MODEL      (rw)  : ORIGIN = 0x30000000, LENGTH = 640M
 }
 
 ENTRY(_start)
@@ -64,6 +65,10 @@ SECTIONS
 	.data : {
 		*(.data .data.*)
 	} > RAM
+
+	.model_cache (NOLOAD) : ALIGN(4K) {
+		*(.bss.qemu_model_cache)
+	} > MODEL
 
 	.bss : {
 		*(.bss .bss.*)

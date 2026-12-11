@@ -1,6 +1,6 @@
 """Exercise the opt-in QEMU desktop on a prepared disposable image.
 
-Run after run-qemu.ps1 -Desktop -PrepareOnly -TestName desktop-check.
+Run after run-qemu.ps1 -Desktop -NoModel -PrepareOnly -TestName desktop-check.
 The test uses snapshot mode, a private firmware copy, and no network device.
 """
 
@@ -32,7 +32,7 @@ def run(qemu, image, no_ps2=False):
                 "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={escape(firmware / 'edk2-x86_64-code.fd')}",
                 "-drive", f"if=pflash,format=raw,unit=1,file={escape(variables)}",
                 "-drive", f"if=ide,index=0,format=raw,snapshot=on,file={escape(image)}",
-                "-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off", "-no-reboot", "-no-shutdown"]
+                "-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off", "-no-reboot"]
         process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         output, errors = bytearray(), bytearray()
         def drain(stream, target):
@@ -134,7 +134,7 @@ def run(qemu, image, no_ps2=False):
             background = (24, 54, 76)
             launcher = wait_frame(lambda image_data: pixel(image_data, 50, 105) == selected, "desktop launcher")
             if no_ps2:
-                assert pixel(launcher, 40, 265) == (235, 240, 245), "missing mouse fallback notice"
+                assert pixel(launcher, 40, 415) == (235, 240, 245), "missing mouse fallback notice"
                 process.stdin.write(b"j")
                 process.stdin.flush()
                 wait_frame(lambda image_data: pixel(image_data, 50, 170) == selected, "fallback selection")
@@ -151,13 +151,29 @@ def run(qemu, image, no_ps2=False):
                 print("PASS desktop: missing PS/2 controller reports keyboard fallback and returns to shell")
                 return
             width, height, _ = launcher
-            # Move to the Files button using small relative PS/2 packets.
-            for axis, delta in (("x", 100 - width // 2), ("y", 180 - height // 2)):
+            def move(axis, delta):
                 while delta:
                     step = max(-100, min(100, delta))
                     relative(axis, step)
                     delta -= step
+            # Overshoot each edge so the test also checks clamping.
+            for dx, dy, x, y in ((-width, -height, 0, 0),
+                                  (width * 2, 0, width - 1, 0),
+                                  (0, height * 2, width - 1, height - 1),
+                                  (-width * 2, 0, 0, height - 1)):
+                move("x", dx)
+                move("y", dy)
+                wait_frame(lambda image_data: pixel(image_data, x, y) == (255, 255, 255),
+                           f"pointer at ({x}, {y})")
+            move("x", 100)
+            move("y", 180 - (height - 1))
+            original = pixel(launcher, 100, 180)
             wait_frame(lambda image_data: pixel(image_data, 100, 180) == (255, 255, 255), "mouse movement")
+            relative("x", 30)
+            wait_frame(lambda image_data: pixel(image_data, 130, 180) == (255, 255, 255)
+                       and pixel(image_data, 100, 180) == original, "pointer restores background")
+            relative("x", -30)
+            wait_frame(lambda image_data: pixel(image_data, 100, 180) == (255, 255, 255), "pointer return")
             click()
             wait_frame(lambda image_data: pixel(image_data, 32, 111) == selected, "Files click")
             key("down")
@@ -183,7 +199,17 @@ def run(qemu, image, no_ps2=False):
             assert b"Path unavailable" in serial_line("cat /system/private.txt")
             serial_submit("desktop")
             wait_frame(lambda image_data: pixel(image_data, 50, 105) == selected, "desktop reentry")
-            print("PASS desktop: startup, pointer movement and click, keyboard navigation, file preview, terminal, permission denial, reentry")
+            for _ in range(3):
+                key("down")
+            wait_frame(lambda image_data: pixel(image_data, 50, 300) == selected, "shutdown selection")
+            key("ret")
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired as error:
+                mapping = command("human-monitor-command", {"command-line": "info mtree"})
+                raise AssertionError(f"Guest shutdown timed out: {output.decode(errors='replace')} {errors.decode(errors='replace')}\n{mapping}") from error
+            assert process.returncode == 0, f"QEMU failed during shutdown: {errors.decode(errors='replace')}"
+            print("PASS desktop: startup, pointer movement and click, keyboard navigation, file preview, terminal, permission denial, reentry, guest power-off")
         finally:
             if monitor is not None:
                 monitor.close()

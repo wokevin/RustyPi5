@@ -16,6 +16,8 @@ pub enum Error<E> {
     InvalidDimensions,
     /// A previous evaluation failed; reset the session before trying again.
     ResetRequired,
+    /// The caller stopped generation between evaluated tokens.
+    Cancelled,
     /// A required tensor is absent from the model catalog.
     MissingTensor,
     /// Embedding, output normalization, or output projection failed.
@@ -117,6 +119,31 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
         logits: &mut [f32],
         work: &mut Workspace<'_>,
     ) -> Result<usize, Error<S::Error>> {
+        self.generate_greedy_observed(prompt, end_token, max_new_tokens, output_tokens,
+            cos, sin, state, logits, work, |_, _| true)
+    }
+
+    /// Generate with progress callbacks during token evaluation and after output tokens.
+    ///
+    /// The callback receives the number of completed prompt tokens and the
+    /// generated token prefix. Returning false cancels between layers or tokens;
+    /// cancellation during a token poisons the decoder until reset.
+    pub fn generate_greedy_observed<F>(
+        &mut self,
+        prompt: &[u32],
+        end_token: Option<u32>,
+        max_new_tokens: usize,
+        output_tokens: &mut [u32],
+        cos: &mut [f32],
+        sin: &mut [f32],
+        state: &mut [f32],
+        logits: &mut [f32],
+        work: &mut Workspace<'_>,
+        mut observe: F,
+    ) -> Result<usize, Error<S::Error>>
+    where
+        F: FnMut(usize, &[u32]) -> bool,
+    {
         let config = self.catalog.config;
         let heads = config.head_count as usize;
         if prompt.is_empty()
@@ -147,7 +174,7 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
             return Err(Error::InvalidDimensions);
         }
 
-        for &token in prompt {
+        for (index, &token) in prompt.iter().enumerate() {
             rope_factors(
                 self.position,
                 head_width,
@@ -156,7 +183,17 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
                 sin,
             )
             .map_err(Error::Compute)?;
-            self.evaluate(token, cos, sin, state, logits, work)?;
+            let token_logits = if index + 1 == prompt.len() {
+                Some(&mut *logits)
+            } else {
+                None
+            };
+            self.evaluate_token(token, cos, sin, state, token_logits, work, &mut || {
+                observe(index, &[])
+            })?;
+            if !observe(index + 1, &[]) {
+                return Err(Error::Cancelled);
+            }
         }
 
         let mut generated = 0;
@@ -173,6 +210,9 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
             }
             output_tokens[generated] = token;
             generated += 1;
+            if !observe(prompt.len(), &output_tokens[..generated]) {
+                return Err(Error::Cancelled);
+            }
             if generated < max_new_tokens {
                 rope_factors(
                     self.position,
@@ -182,7 +222,9 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
                     sin,
                 )
                 .map_err(Error::Compute)?;
-                self.evaluate(token, cos, sin, state, logits, work)?;
+                self.evaluate_token(token, cos, sin, state, Some(logits), work, &mut || {
+                    observe(prompt.len(), &output_tokens[..generated])
+                })?;
             }
         }
         Ok(generated)
@@ -213,11 +255,24 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
         logits: &mut [f32],
         work: &mut Workspace<'_>,
     ) -> Result<(), Error<S::Error>> {
+        self.evaluate_token(token, cos, sin, state, Some(logits), work, &mut || true)
+    }
+
+    fn evaluate_token(
+        &mut self,
+        token: u32,
+        cos: &[f32],
+        sin: &[f32],
+        state: &mut [f32],
+        logits: Option<&mut [f32]>,
+        work: &mut Workspace<'_>,
+        observe_layer: &mut dyn FnMut() -> bool,
+    ) -> Result<(), Error<S::Error>> {
         if !self.valid {
             return Err(Error::ResetRequired);
         }
         self.valid = false;
-        let result = self.evaluate_inner(token, cos, sin, state, logits, work);
+        let result = self.evaluate_inner(token, cos, sin, state, logits, work, observe_layer);
         if result.is_ok() {
             self.position += 1;
             self.valid = true;
@@ -231,14 +286,17 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
         cos: &[f32],
         sin: &[f32],
         state: &mut [f32],
-        logits: &mut [f32],
+        logits: Option<&mut [f32]>,
         work: &mut Workspace<'_>,
+        observe_layer: &mut dyn FnMut() -> bool,
     ) -> Result<(), Error<S::Error>> {
         let config = self.catalog.config;
         if self.position >= self.context
             || token >= config.vocabulary_size
             || state.len() != config.embedding_length as usize
-            || logits.len() != config.vocabulary_size as usize
+            || logits
+                .as_ref()
+                .map_or(false, |values| values.len() != config.vocabulary_size as usize)
         {
             return Err(Error::InvalidDimensions);
         }
@@ -246,11 +304,6 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
             .catalog
             .find("token_embd.weight")
             .ok_or(Error::MissingTensor)?;
-        let output_norm = self
-            .catalog
-            .find("output_norm.weight")
-            .ok_or(Error::MissingTensor)?;
-        let output = self.catalog.find("output.weight");
         let offset = self.catalog.data_offset;
         read_token_embedding(
             self.source,
@@ -261,7 +314,6 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
             work.tensor_scratch,
         )
         .map_err(Error::Tensor)?;
-        let output = output.as_ref().unwrap_or(&embeddings);
         for layer in 0..config.block_count as usize {
             let start = layer * self.layer_cache;
             let end = start + self.layer_cache;
@@ -278,7 +330,20 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
                 work,
             )
             .map_err(Error::Layer)?;
+            if !observe_layer() {
+                return Err(Error::Cancelled);
+            }
         }
+        let logits = match logits {
+            Some(logits) => logits,
+            None => return Ok(()),
+        };
+        let output_norm = self
+            .catalog
+            .find("output_norm.weight")
+            .ok_or(Error::MissingTensor)?;
+        let output = self.catalog.find("output.weight");
+        let output = output.as_ref().unwrap_or(&embeddings);
         read_norm_tensor(
             self.source,
             offset,

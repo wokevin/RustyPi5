@@ -14,6 +14,7 @@ bsp_host = []
 bsp_hyperv_x86 = []
 bsp_qemu_x86 = ["qemu"]
 qemu_desktop_start = ["bsp_qemu_x86"]
+qemu_model_probe = ["bsp_qemu_x86", "model-format", "model-compute", "model-compute/qemu_x86_sse"]
 test_build = ["qemu-exit"]
 # Diagnostic only: requires a powered, firmware-initialized Pi 5 external PCIe host.
 pi5_pcie_probe = []

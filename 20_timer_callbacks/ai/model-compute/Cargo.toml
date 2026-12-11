@@ -6,5 +6,9 @@ edition = "2021"
 [lib]
 path = "src/model_compute.rs"
 
+[features]
+qemu_x86_sse = []
+
 [dependencies]
+libm = "=0.2.8"
 model-format = { path = "../model-format" }

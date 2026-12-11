@@ -151,7 +151,7 @@ def main():
     if not args.qemu.is_file():
         parser.error(f"QEMU not found: {args.qemu}")
     if not args.image.is_file():
-        parser.error(f"Prepare the disposable disk first with run-qemu.ps1 -Smp 2 -TestName process-management -PrepareOnly: {args.image}")
+        parser.error(f"Prepare the disposable disk first with run-qemu.ps1 -Smp 2 -TestName process-management -PrepareOnly -Terminal -NoModel: {args.image}")
     firmware = args.qemu.resolve().parent / "share"
     run(args.qemu.resolve(), firmware, args.image.resolve(), "kill 1")
     run(args.qemu.resolve(), firmware, args.image.resolve(), "exit")

@@ -246,6 +246,53 @@ fn decoder_produces_distinct_next_token_logits_and_resets_after_failure() {
         assert_eq!(decoder.position(), 2);
 
         decoder.reset();
+        let mut events = Vec::new();
+        let result = decoder.generate_greedy_observed(
+            &[0], Some(1), 2, &mut generated, &mut cos, &mut sin,
+            &mut state, &mut logits, &mut work,
+            |processed, tokens| {
+                events.push((processed, tokens.to_vec()));
+                tokens.is_empty()
+            },
+        );
+        assert_eq!(result, Err(DecoderError::Cancelled));
+        assert_eq!(events, vec![(0, vec![]), (1, vec![]), (1, vec![0])]);
+        assert_eq!(decoder.position(), 1);
+
+        decoder.reset();
+        decoder
+            .evaluate(0, &[1.0; 4], &[0.0; 4], &mut state, &mut logits, &mut work)
+            .unwrap();
+        model_compute::llama_operations::rope_factors(1, 8, 10_000.0, &mut cos, &mut sin).unwrap();
+        decoder
+            .evaluate(1, &cos, &sin, &mut state, &mut logits, &mut work)
+            .unwrap();
+        let expected_logits = logits;
+        decoder.reset();
+        let mut prompt_events = Vec::new();
+        decoder
+            .generate_greedy_observed(
+                &[0, 1], None, 1, &mut generated, &mut cos, &mut sin,
+                &mut state, &mut logits, &mut work,
+                |processed, tokens| {
+                    prompt_events.push((processed, tokens.to_vec()));
+                    true
+                },
+            )
+            .unwrap();
+        assert_eq!(logits, expected_logits);
+        assert_eq!(prompt_events, vec![(0, vec![]), (1, vec![]), (1, vec![]), (2, vec![]), (2, vec![1])]);
+
+        decoder.reset();
+        let interrupted = decoder.generate_greedy_observed(
+            &[0], None, 1, &mut generated, &mut cos, &mut sin,
+            &mut state, &mut logits, &mut work, |_, _| false,
+        );
+        assert_eq!(interrupted, Err(DecoderError::Cancelled));
+        assert_eq!(decoder.position(), 0);
+        assert_eq!(decoder.evaluate(0, &cos, &sin, &mut state, &mut logits, &mut work), Err(DecoderError::ResetRequired));
+
+        decoder.reset();
         assert_eq!(
             decoder
                 .generate_greedy(

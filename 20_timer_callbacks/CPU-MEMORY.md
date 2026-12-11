@@ -2,8 +2,10 @@
 
 ## Current QEMU x86 behavior
 
-`run-qemu.ps1` now defaults to **four virtual CPUs**. It still cleans both build
-targets before building and never deletes or reformats `rustypi5.img`.
+`run-qemu.ps1` defaults to **four virtual CPUs** and starts graphical sessions
+at the desktop; select Terminal or press Esc to reach the shell, or use
+`-Terminal` to start there. It still cleans both build targets before building
+and never deletes or reformats `rustypi5.img`.
 
 At boot the kernel:
 
@@ -70,7 +72,7 @@ To test the process listing, rejected PIDs, and both termination commands on a
 fresh disposable image:
 
 ```powershell
-.\run-qemu.ps1 -Smp 2 -TestName process-management -PrepareOnly
+.\run-qemu.ps1 -Smp 2 -TestName process-management -PrepareOnly -Terminal -NoModel
 python .\tests\integration\process_management_qemu.py
 ```
 

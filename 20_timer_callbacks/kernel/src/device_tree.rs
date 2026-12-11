@@ -269,6 +269,17 @@ impl<'a> DeviceTree<'a> {
         Ok(matched)
     }
 
+    /// Check for a Pi 5 Model B and one enabled PSCI 0.2 SMC interface.
+    /// This does not authenticate the firmware or prove that system-off works.
+    pub fn has_pi5_psci_smc(&self) -> Result<bool, Error> {
+        if !self.is_pi5_model_b()? {
+            return Ok(false);
+        }
+        let nodes = self.find_compatible(b"arm,psci-0.2", 0)?;
+        Ok(nodes.count == 1
+            && self.find_compatible_property(b"arm,psci-0.2", b"method", 0)? == Some(&b"smc\0"[..]))
+    }
+
     /// Find a property on an enabled node containing an exact compatible string.
     ///
     /// A missing status means enabled; a disabled ancestor disables its subtree.

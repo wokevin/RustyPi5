@@ -3,12 +3,27 @@
     Clean-builds and boots the x86_64 kernel with networking off or an isolated host-only test peer.
 .DESCRIPTION
     Uses bsp_qemu_x86 and the existing UEFI shim. Python 3 is required.
+    Graphical launches start on the desktop by default. -Terminal starts at
+    the shell instead; -Headless also starts at the shell. Select Terminal in
+    the desktop launcher or press Esc to return to the shell.
     By default, creates and reuses a disposable test disk under target, with
     persistent guest writes and isolated build output, firmware and logs.
     Journal-enabled disks support file and directory creation and deletion,
     truncate, and writefile/append with a 6 KiB final file limit.
     -UseExistingDisk instead uses rustypi5.img with QEMU snapshot protection.
     -CreateDisk refuses an existing image.
+    Interactive graphical boots open a Windows file picker for a .gguf or
+    prepared GPT model .img. -ModelImage specifies one directly and -NoModel
+    disables it. -SelectModel explicitly opens the picker. A selected .gguf is
+    copied to a new image under target. For noninteractive desktop preparation,
+    the prepared TinyLlama image is used if no model option is specified.
+    The guest probes the image read-only and QEMU uses a temporary snapshot. The Assistant currently supports
+    only the matching TinyLlama model and tokenizer merge sidecar, not arbitrary GGUFs.
+    Model boots use 1536 MiB RAM and retain up to 640 MiB of model bytes in RAM.
+    -Accelerator Auto prefers Windows hardware acceleration (WHPX); QEMU reports
+    initialization failures and falls back to software emulation (TCG).
+    -Accelerator WHPX requires hardware acceleration; -Accelerator TCG forces
+    slower software emulation. WHPX uses qemu64 to avoid unsupported nested VMX.
     Defaults to four virtual CPUs: the detected boot CPU is reserved for kernel
     services. At least one online secondary CPU is required for the user shell.
 .EXAMPLE
@@ -27,21 +42,88 @@ param(
     [int]$Smp = 4,
     [ValidateSet("Off", "HostOnly")]
     [string]$NetworkMode = "Off",
+    [ValidateSet("Auto", "WHPX", "TCG")]
+    [string]$Accelerator = "Auto",
     [switch]$Headless,
     [switch]$Desktop,
+    [switch]$Terminal,
     [switch]$PrepareOnly,
     [switch]$CreateDisk,
     [ValidatePattern('^[A-Za-z0-9_-]+$')]
     [string]$TestName,
     [switch]$PersistentTestDisk,
-    [switch]$UseExistingDisk
+    [switch]$UseExistingDisk,
+    [string]$ModelImage,
+    [switch]$SelectModel,
+    [switch]$NoModel
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-if ($Desktop -and $Headless) {
-    throw "-Desktop requires a QEMU display and cannot be combined with -Headless."
+if ($Desktop -and ($Headless -or $Terminal)) {
+    throw "-Desktop cannot be combined with -Headless or -Terminal."
+}
+$startDesktop = -not $Headless -and -not $Terminal
+if (($NoModel -and ($SelectModel -or $ModelImage)) -or ($SelectModel -and $ModelImage)) {
+    throw "Choose only one of -NoModel, -SelectModel, or -ModelImage."
+}
+$defaultModel = Join-Path $PSScriptRoot "target\qemu-model-chat-20261208.img"
+if (-not $NoModel -and -not $ModelImage -and -not $SelectModel -and -not $Headless) {
+    if (-not $PrepareOnly) {
+        $SelectModel = $true
+    } elseif ($startDesktop) {
+        if (-not (Test-Path -LiteralPath $defaultModel -PathType Leaf)) {
+            throw "Default model image not found at '$defaultModel'. Supply -ModelImage or use -NoModel."
+        }
+        $ModelImage = $defaultModel
+    }
+}
+if ($SelectModel) {
+    if ($Headless -or $PrepareOnly) { throw "-SelectModel requires an interactive desktop launch." }
+    Add-Type -AssemblyName System.Windows.Forms
+    $picker = New-Object System.Windows.Forms.OpenFileDialog
+    try {
+        $picker.Title = "Select the supported TinyLlama GGUF or prepared model image"
+        $picker.Filter = "Model files (*.gguf;*.img)|*.gguf;*.img|GGUF models (*.gguf)|*.gguf|Prepared images (*.img)|*.img"
+        if (Test-Path -LiteralPath $defaultModel -PathType Leaf) {
+            $picker.InitialDirectory = Split-Path -Parent $defaultModel
+            $picker.FileName = Split-Path -Leaf $defaultModel
+        } else {
+            $picker.InitialDirectory = Join-Path $PSScriptRoot "ai\models"
+        }
+        $picker.CheckFileExists = $true
+        if ($picker.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
+            throw "Model selection cancelled; use -NoModel to launch without a model."
+        }
+        $ModelImage = $picker.FileName
+    } finally { $picker.Dispose() }
+}
+if ($ModelImage) {
+    if (-not (Test-Path -LiteralPath $ModelImage -PathType Leaf)) {
+        throw "Model image not found: $ModelImage"
+    }
+    if ($ModelImage.StartsWith('\\.\') -or $ModelImage.StartsWith('\\?\')) {
+        throw "Model must be a regular file, not a device."
+    }
+    $modelFile = Get-Item -LiteralPath $ModelImage -Force
+    if (($modelFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ($modelFile.Extension -ine ".img" -and $modelFile.Extension -ine ".gguf")) {
+        throw "Model must be a regular .gguf or .img file, not a link or device."
+    }
+    $ModelImage = $modelFile.FullName
+    if ($modelFile.Extension -ieq ".gguf") {
+        if ($modelFile.Length -gt 640MB) { throw "Model exceeds the guest's 640 MiB resident memory limit." }
+        $modelDir = Join-Path $PSScriptRoot "target"
+        New-Item -ItemType Directory -Path $modelDir -Force | Out-Null
+        $newImage = Join-Path $modelDir ("selected-model-" + [guid]::NewGuid().ToString("N") + ".img")
+        $imageTool = Join-Path $PSScriptRoot "tools\create_model_partition_image.py"
+        $pythonCommand = (Get-Command python -ErrorAction Stop).Source
+        Write-Host "Creating a new model image at $newImage (the model file is read-only)."
+        & $pythonCommand -B $imageTool $ModelImage $newImage
+        if ($LASTEXITCODE -ne 0) { throw "Model image creation failed; if created, inspect the partial file at '$newImage'." }
+        $ModelImage = $newImage
+    }
 }
 
 if (-not $QemuPath) {
@@ -78,6 +160,10 @@ if (-not $UseExistingDisk) {
     if (-not $TestName) { $TestName = "default" }
     $runDir = Join-Path $PSScriptRoot "target\qemu-test-$TestName"
     $diskImage = Join-Path $runDir "rustypi5-test.img"
+}
+if ($ModelImage -and (Test-Path -LiteralPath $diskImage -PathType Leaf) -and
+    $ModelImage -ieq (Resolve-Path -LiteralPath $diskImage).Path) {
+    throw "Model image must be separate from the boot disk."
 }
 $shimTarget = Join-Path $runDir "shim"
 $kernelTarget = Join-Path $runDir "kernel"
@@ -156,7 +242,8 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Kernel clean failed." }
 
             $kernelFeatures = "bsp_qemu_x86"
-            if ($Desktop) { $kernelFeatures += ",qemu_desktop_start" }
+            if ($startDesktop) { $kernelFeatures += ",qemu_desktop_start" }
+            if ($ModelImage) { $kernelFeatures += ",qemu_model_probe" }
             cargo build --release --no-default-features --features $kernelFeatures `
                 --target x86_64-unknown-none --target-dir $kernelTarget `
                 -Z build-std=core,alloc,compiler_builtins
@@ -222,13 +309,20 @@ if ($NetworkMode -ne "Off") {
 }
 $diskSnapshot = ""
 if ($UseExistingDisk) { $diskSnapshot = "snapshot=on," }
+$memoryMiB = 512
+if ($ModelImage) { $memoryMiB = 1536 }
+$guestCpu = "qemu64"
+switch ($Accelerator) {
+    "Auto" { $acceleratorArgs = @("-accel", "whpx", "-accel", "tcg") }
+    "WHPX" { $acceleratorArgs = @("-accel", "whpx") }
+    "TCG" { $acceleratorArgs = @("-accel", "tcg"); $guestCpu = "max" }
+}
 $qemuArgs = @(
     "-name", "RustyPi5-QEMU",
     "-machine", "pc",
-    "-accel", "tcg",
-    "-cpu", "max",
+    "-cpu", $guestCpu,
     "-smp", "$Smp,sockets=1,cores=$Smp,threads=1",
-    "-m", "512",
+    "-m", "$memoryMiB",
     "-rtc", "base=utc",
     "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=$($firmwareCode.Replace(',', ',,'))",
     "-drive", "if=pflash,format=raw,unit=1,file=$($firmwareVars.Replace(',', ',,'))",
@@ -238,14 +332,24 @@ $qemuArgs = @(
     "-serial", "chardev:com1",
     "-monitor", "none",
     "-no-reboot",
-    "-no-shutdown",
     "-d", "guest_errors,cpu_reset",
     "-D", $qemuLog
 )
+$qemuArgs += $acceleratorArgs
 $qemuArgs += $networkArgs
+if ($ModelImage) {
+    $qemuArgs += @("-drive", "if=ide,index=2,media=disk,format=raw,snapshot=on,file=$($ModelImage.Replace(',', ',,'))")
+}
 if ($Headless) { $qemuArgs += @("-display", "none") }
 
-Write-Host "QEMU: x86_64 / TCG / $Smp CPU(s) / 512 MiB / network=$NetworkMode" -ForegroundColor Cyan
+Write-Host "QEMU: x86_64 / accelerator=$Accelerator / $Smp CPU(s) / $memoryMiB MiB / network=$NetworkMode" -ForegroundColor Cyan
+if ($startDesktop) {
+    Write-Host "Starting on the desktop; choose Terminal or press Esc for the shell."
+    Write-Host "In the QEMU window, Ctrl+Alt+G toggles mouse and keyboard capture."
+} else { Write-Host "Starting at the terminal." }
+if ($Accelerator -eq "Auto") {
+    Write-Host "Trying WHPX hardware acceleration; QEMU reports failures before falling back to slower TCG."
+}
 if ($NetworkMode -eq "HostOnly") {
     Write-Host "Host-only echo peer; no NAT, bridge, external firewall or port forwarding."
     Write-Host "In the guest: net status; udp 10.0.2.2 8081 hello"
@@ -255,6 +359,7 @@ if ($NetworkMode -ne "Off") {
 }
 Write-Host "Disk: $diskImage"
 if (-not $UseExistingDisk) { Write-Host "Persistent writes enabled for this disposable test disk." }
+if ($ModelImage) { Write-Host "Model image: $ModelImage (snapshot protected, guest read-only)" }
 Write-Host "Serial: $serialLog"
 Write-Host "Diagnostics: $qemuLog"
 if ($NetworkMode -ne "Off") { Write-Host "Packets: $packetCapture (overwritten each run)" }
@@ -262,7 +367,7 @@ if ($PrepareOnly) {
     Write-Host "Prepared boot files; QEMU not started (-PrepareOnly)."
     return
 }
-Write-Host "Close the QEMU window or press Ctrl+C in this terminal to stop (forced stop, not guest poweroff)."
+Write-Host "Choose Shut down on the desktop for guest power-off. Closing the window or pressing Ctrl+C is a forced stop."
 $startInfo = New-Object Diagnostics.ProcessStartInfo
 $startInfo.FileName = $QemuPath
 $startInfo.UseShellExecute = $false

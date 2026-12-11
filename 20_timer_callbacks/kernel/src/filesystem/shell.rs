@@ -45,6 +45,15 @@ pub fn init() -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Flush the mounted disk while holding the session lock before powering off.
+pub(crate) fn flush_for_shutdown() -> Result<(), &'static str> {
+    SESSION.lock(|session| {
+        let session = session.as_mut().ok_or("Filesystem not mounted")?;
+        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
+        super::SectorRead::flush_data(&mut session.disk)
+    })
+}
+
 fn emit(bytes: &[u8]) {
     for &byte in bytes {
         if byte == b'\n' {
@@ -93,6 +102,31 @@ pub fn read_file(path: &[u8], output: &mut [u8]) -> Result<usize, &'static str> 
         let Session { disk, fs, cwd, .. } = session;
         let inode = fs.lookup(disk, *cwd, path, USER)?;
         fs.read_file(disk, inode, USER, output)
+    })
+}
+
+/// Save an explicitly approved user-workspace replacement only if its source is unchanged.
+/// A failed commit invalidates the session until journal recovery on reboot.
+pub(crate) fn approve_file_proposal(path: &[u8], original: &[u8], replacement: &[u8]) -> Result<(), &'static str> {
+    super::assistant_file_proposal::check_path(path)?;
+    SESSION.lock(|session| {
+        let session = session.as_mut().ok_or("Filesystem not mounted")?;
+        if !session.valid { return Err("Filesystem requires reboot and recovery"); }
+        let Session { disk, fs, cwd, valid } = session;
+        let inode = fs.lookup(disk, *cwd, path, USER)?;
+        let mut current = [0; super::write_file::MAX_FILE_SIZE];
+        let length = fs.read_file(disk, inode, USER, &mut current)?;
+        if &current[..length] != original {
+            return Err("File changed since proposal; discard and reopen it");
+        }
+        disk.check_writable(fs.start)?;
+        let transaction = super::write_file::prepare(fs, disk, *cwd, path, replacement, USER)?;
+        if let Err(error) = disk.commit(fs.start, fs.start + fs.blocks * 8,
+            &transaction.changes[..transaction.count]) {
+            *valid = false;
+            return Err(error);
+        }
+        Ok(())
     })
 }
 

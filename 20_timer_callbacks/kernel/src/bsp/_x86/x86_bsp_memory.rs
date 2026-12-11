@@ -38,9 +38,14 @@ struct CoreStack([u8; SECONDARY_CORE_STACK_SIZE]);
 static mut SECONDARY_CORE_STACKS: [CoreStack; MAX_SECONDARY_CORES] =
     [CoreStack([0; SECONDARY_CORE_STACK_SIZE]); MAX_SECONDARY_CORES];
 
+#[cfg(feature = "qemu_model_probe")]
+const KERNEL_HEAP_SIZE: usize = 32 * 1024 * 1024;
+#[cfg(not(feature = "qemu_model_probe"))]
+const KERNEL_HEAP_SIZE: usize = 1024 * 1024;
+
 #[repr(C, align(4096))]
-struct KernelHeap([u8; 1024 * 1024]);
-static mut KERNEL_HEAP: KernelHeap = KernelHeap([0; 1024 * 1024]);
+struct KernelHeap([u8; KERNEL_HEAP_SIZE]);
+static mut KERNEL_HEAP: KernelHeap = KernelHeap([0; KERNEL_HEAP_SIZE]);
 
 pub(super) fn kernel_heap_bounds() -> (usize, usize) {
     let start = unsafe { core::ptr::addr_of_mut!(KERNEL_HEAP) as usize };

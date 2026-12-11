@@ -34,22 +34,24 @@ impl Mouse {
         Ok(())
     }
 
-    pub fn push(&mut self, byte: u8) {
-        if !self.ready { return; }
-        if self.used == 0 && byte & 8 == 0 { return; }
+    pub fn push(&mut self, byte: u8) -> bool {
+        if !self.ready { return false; }
+        if self.used == 0 && byte & 8 == 0 { return false; }
         self.packet[self.used] = byte;
         self.used += 1;
-        if self.used != 3 { return; }
+        if self.used != 3 { return false; }
         self.used = 0;
         let flags = self.packet[0];
-        if flags & 0xC0 != 0 { return; }
-        let dx = self.packet[1] as i32 - if flags & 0x10 != 0 { 256 } else { 0 };
-        let dy = self.packet[2] as i32 - if flags & 0x20 != 0 { 256 } else { 0 };
+        let dx = if flags & 0x40 != 0 { if flags & 0x10 != 0 { -255 } else { 255 } }
+            else { self.packet[1] as i32 - if flags & 0x10 != 0 { 256 } else { 0 } };
+        let dy = if flags & 0x80 != 0 { if flags & 0x20 != 0 { -255 } else { 255 } }
+            else { self.packet[2] as i32 - if flags & 0x20 != 0 { 256 } else { 0 } };
         self.dx = self.dx.saturating_add(dx).clamp(-4096, 4096);
         self.dy = self.dy.saturating_sub(dy).clamp(-4096, 4096);
         self.clicked |= self.buttons & 1 == 0 && flags & 1 != 0;
         self.buttons = flags & 7;
         self.changed = true;
+        true
     }
 
     pub fn take(&mut self) -> Option<(i32, i32, u8, bool)> {

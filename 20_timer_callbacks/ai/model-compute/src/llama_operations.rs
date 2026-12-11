@@ -5,7 +5,7 @@
 use crate::{exp_nonpositive, softmax, sqrt_f32, Error};
 
 fn sin_cos(angle: f32) -> (f32, f32) {
-    let mut reduced = angle % core::f32::consts::TAU;
+    let mut reduced = libm::fmodf(angle, core::f32::consts::TAU);
     if reduced > core::f32::consts::PI {
         reduced -= core::f32::consts::TAU;
     } else if reduced < -core::f32::consts::PI {

@@ -18,6 +18,12 @@ static READY: AtomicBool = AtomicBool::new(false);
 static WAKE_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 static COMPLETED: AtomicU64 = AtomicU64::new(0);
 static SLEEPING: AtomicBool = AtomicBool::new(false);
+static POWER_OFF_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Report whether the platform returned from its power-off request.
+pub fn power_off_failed() -> bool {
+    POWER_OFF_FAILED.swap(false, Ordering::AcqRel)
+}
 
 /// Initialize the worker on CPU 0 with local interrupts masked.
 pub fn init() -> Result<(), &'static str> {
@@ -81,6 +87,7 @@ fn process(work: Work) {
             );
             COMPLETED.store(sequence, Ordering::Release);
         }
+        Work::PowerOff => unreachable!("Power-off requires the network owner"),
     }
 }
 
@@ -135,6 +142,34 @@ fn verify_irq_restore() {
     crate::info!("Hardware IRQ mask/restore verification PASS on CPU 0");
 }
 
+fn qemu_pc_power_off() -> Result<(), &'static str> {
+    unsafe fn pci_read(offset: u32) -> u32 {
+        let value: u32;
+        asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") 0x8000_0b00u32 | offset,
+            options(nomem, nostack, preserves_flags));
+        asm!("in eax, dx", in("dx") 0xcfcu16, out("eax") value,
+            options(nomem, nostack, preserves_flags));
+        value
+    }
+    unsafe {
+        if pci_read(0) != 0x7113_8086 || pci_read(0x80) & 1 == 0 {
+            return Err("QEMU PIIX4 power management is unavailable");
+        }
+        let base = pci_read(0x40) & 0xffc0;
+        if base == 0 || base > 0xfff8 {
+            return Err("Invalid QEMU PIIX4 power register");
+        }
+        let port = (base + 4) as u16;
+        let control: u16;
+        asm!("in ax, dx", in("dx") port, out("ax") control,
+            options(nomem, nostack, preserves_flags));
+        let s5 = (control & !0x3c00) | 0x2000;
+        asm!("out dx, ax", in("dx") port, in("ax") s5,
+            options(nomem, nostack, preserves_flags));
+    }
+    Err("QEMU power-off returned")
+}
+
 /// Run CPU 0's work and network-poll loop, sleeping when both are idle.
 ///
 /// Requires prior worker initialization and never returns.
@@ -154,7 +189,16 @@ pub fn run(mut network: Option<crate::network::Runtime>) -> ! {
         if work.is_some() || poll_network {
             asynchronous::local_irq_unmask();
             if let Some(work) = work {
-                process(work);
+                if work == Work::PowerOff {
+                    drop(network.take());
+                    crate::info!("Storage flushed; network stopped; requesting QEMU power-off");
+                    if let Err(error) = qemu_pc_power_off() {
+                        crate::warn!("{}", error);
+                    }
+                    POWER_OFF_FAILED.store(true, Ordering::Release);
+                } else {
+                    process(work);
+                }
             }
             if poll_network {
                 let finished = network.as_mut().map_or(false, |service| service.poll());

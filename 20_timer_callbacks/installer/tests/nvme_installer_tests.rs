@@ -371,6 +371,31 @@ fn installed_root_session_persists_file_operations_across_remounts() {
 }
 
 #[test]
+fn root_shutdown_flush_reports_failure_and_invalidates_the_session() {
+    use filesystem::pi5_root_session::RootSession;
+    let mut device = MemoryDevice::new();
+    install(&mut device, &kernel_payload(64)).unwrap();
+    {
+        let mut session = RootSession::mount(&mut device).unwrap();
+        session.execute(b"mkfile", b"shutdown-note", |_| {}).unwrap();
+        session.execute(b"writefile", b"shutdown-note saved", |_| {}).unwrap();
+        session.flush_for_shutdown().unwrap();
+    }
+    device.fail_flush = Some(device.flushes + 2);
+    {
+        let mut session = RootSession::mount(&mut device).unwrap();
+        assert_eq!(session.flush_for_shutdown(), Err("injected flush failure"));
+        assert!(session.failed());
+        assert_eq!(session.flush_for_shutdown(), Err("Filesystem device requires reboot and recovery"));
+    }
+    device.fail_flush = None;
+    let mut session = RootSession::mount(&mut device).unwrap();
+    let mut output = Vec::new();
+    session.execute(b"cat", b"shutdown-note", |bytes| output.extend_from_slice(bytes)).unwrap();
+    assert_eq!(output, b"saved");
+}
+
+#[test]
 fn root_session_recovers_committed_journal_after_io_failure() {
     use filesystem::pi5_root_session::RootSession;
     let mut device = MemoryDevice::new();

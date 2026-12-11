@@ -6,6 +6,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Work {
     Probe { source_cpu: usize, sequence: u64 },
+    #[cfg(feature = "bsp_qemu_x86")]
+    PowerOff,
 }
 
 /// Bounded FIFO queue; callers are responsible for cross-core synchronization.

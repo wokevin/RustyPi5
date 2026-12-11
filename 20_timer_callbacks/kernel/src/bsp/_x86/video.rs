@@ -149,6 +149,10 @@ pub(super) struct TextConsole {
     info: FramebufferInfo,
     column: u32,
     row: u32,
+    #[cfg(feature = "bsp_qemu_x86")]
+    cursor: Option<(u32, u32)>,
+    #[cfg(feature = "bsp_qemu_x86")]
+    cursor_background: [u32; 140],
 }
 
 #[cfg(feature = "qemu")]
@@ -175,6 +179,10 @@ impl TextConsole {
             info,
             column: 0,
             row: 0,
+            #[cfg(feature = "bsp_qemu_x86")]
+            cursor: None,
+            #[cfg(feature = "bsp_qemu_x86")]
+            cursor_background: [0; 140],
         };
         console.clear_rows(0, console.info.height);
         Ok(console)
@@ -221,7 +229,36 @@ impl TextConsole {
     pub(super) fn reset(&mut self) {
         self.column = 0;
         self.row = 0;
+        self.cursor = None;
         self.clear_rows(0, self.info.height);
+    }
+
+    #[cfg(feature = "bsp_qemu_x86")]
+    pub(super) fn cursor(&mut self, x: u32, y: u32, restore: bool) {
+        if restore {
+            if let Some((old_x, old_y)) = self.cursor {
+                for row in 0..14 {
+                    for col in 0..10 {
+                        if old_x + col < self.info.width && old_y + row < self.info.height {
+                            self.pixel(old_x + col, old_y + row, self.cursor_background[(row * 10 + col) as usize]);
+                        }
+                    }
+                }
+            }
+        }
+        for row in 0..14 {
+            for col in 0..10 {
+                if x + col < self.info.width && y + row < self.info.height {
+                    let offset = (y + row) as usize * self.info.pixels_per_scan_line as usize + (x + col) as usize;
+                    // The framebuffer geometry is validated when the console is created.
+                    self.cursor_background[(row * 10 + col) as usize] = unsafe {
+                        (self.info.base as *const u32).add(offset).read_volatile()
+                    };
+                    if col < 3 || row < 3 { self.pixel(x + col, y + row, 0x00ff_ffff); }
+                }
+            }
+        }
+        self.cursor = Some((x, y));
     }
 
     #[cfg(feature = "bsp_qemu_x86")]
