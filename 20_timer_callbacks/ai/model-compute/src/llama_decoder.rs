@@ -262,6 +262,8 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
         self.evaluate_token(token, cos, sin, state, Some(logits), work, &mut || true)
     }
 
+    // Preserves the public decoder's independent caller-owned buffer contract.
+    #[allow(clippy::too_many_arguments)]
     fn evaluate_token(
         &mut self,
         token: u32,
@@ -284,6 +286,8 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
         result
     }
 
+    // Uses the same buffers as evaluate_token while isolating its failure state.
+    #[allow(clippy::too_many_arguments)]
     fn evaluate_inner(
         &mut self,
         token: u32,
@@ -366,7 +370,7 @@ impl<'a, 'catalog, S: ModelSource> Decoder<'a, 'catalog, S> {
         matvec_tensor(
             self.source,
             offset,
-            &output,
+            output,
             work.normalized,
             logits,
             work.tensor_scratch,
