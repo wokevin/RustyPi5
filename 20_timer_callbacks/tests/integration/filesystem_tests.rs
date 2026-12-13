@@ -412,6 +412,101 @@ fn file_write_allocates_replaces_checks_permissions_and_recovers() {
 }
 
 #[test]
+fn repeated_replacements_reclaim_old_extent_and_recover() {
+    let mut disk = Disk::open();
+    let path = b"/home/usera/replaced";
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let create = filesystem::mkdir_test::prepare_file(&fs, &mut disk, 0, path, USER).unwrap();
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    let changes: Vec<_> = create.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let mut previous = None;
+    for value in 1..=16u8 {
+        let fs = Filesystem::mount(&mut disk).unwrap();
+        let inode = fs.lookup(&mut disk, 0, path, USER).unwrap();
+        let transaction = filesystem::write_file::prepare(&fs, &mut disk, 0, path, &[value; 6144], USER).unwrap();
+        if let Some(old) = previous {
+            let mut bitmap = [0; 512];
+            disk.read_sector(ROOT + 16 + old / 4096, &mut bitmap).unwrap();
+            assert_ne!(bitmap[((old % 4096) / 8) as usize] & (1u8 << (old % 8)), 0, "staging must retain old allocation");
+        }
+        let changes: Vec<_> = transaction.changes[..transaction.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+        if value == 8 {
+            disk.fail_at = Some(changes[0].sector);
+            assert_eq!(journal.commit(&mut disk, &changes), Err("Injected disk failure"));
+            disk.fail_at = None;
+            journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+            journal.recover(&mut disk).unwrap();
+        } else {
+            journal.commit(&mut disk, &changes).unwrap();
+        }
+        let fs = Filesystem::mount(&mut disk).unwrap();
+        let mut inode_sector = [0; 512];
+        disk.read_sector(ROOT + 24 + inode as u64 / 4, &mut inode_sector).unwrap();
+        let offset = inode as usize % 4 * 128 + 24;
+        let first = u64::from_le_bytes(inode_sector[offset..offset + 8].try_into().unwrap());
+        let mut contents = [0; 6144];
+        assert_eq!(fs.read_file(&mut disk, inode, USER, &mut contents).unwrap(), contents.len());
+        assert_eq!(contents, [value; 6144]);
+        if let Some(old) = previous {
+            assert_ne!(old, first);
+            let mut bitmap = [0; 512];
+            disk.read_sector(ROOT + 16 + old / 4096, &mut bitmap).unwrap();
+            assert_eq!(bitmap[((old % 4096) / 8) as usize] & (1u8 << (old % 8)), 0);
+        }
+        previous = Some(first);
+    }
+}
+
+#[test]
+fn replacement_handles_bitmap_boundaries_without_overwriting_old_data() {
+    let mut disk = Disk::open();
+    let path = b"/home/usera/boundary-replace";
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let create = filesystem::mkdir_test::prepare_file(&fs, &mut disk, 0, path, USER).unwrap();
+    let mut journal = write_journal::Journal::new(&disk, ROOT, ROOT + 262144, ROOT + 2).unwrap();
+    journal.recover(&mut disk).unwrap();
+    let changes: Vec<_> = create.into_iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    disk.change(ROOT + 16, |bitmap| {
+        for block in 11..4095 { bitmap[block / 8] |= 1 << (block % 8); }
+    });
+    let write = filesystem::write_file::prepare(&fs, &mut disk, 0, path, &[b'a'; 6144], USER).unwrap();
+    let changes: Vec<_> = write.changes[..write.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let inode = fs.lookup(&mut disk, 0, path, USER).unwrap();
+    disk.change(ROOT + 16, |bitmap| bitmap[511] &= !0x80);
+    let before = disk.overlay.clone();
+    assert_eq!(filesystem::write_file::prepare(&fs, &mut disk, 0, path, &[b'b'; 6144], USER).err(), Some("Referenced block is not allocated"));
+    assert_eq!(disk.overlay, before);
+    disk.change(ROOT + 16, |bitmap| bitmap[511] |= 0x80);
+    disk.change(ROOT + 17, |bitmap| bitmap.fill(0xff));
+    disk.change(ROOT + 18, |bitmap| {
+        bitmap.fill(0xff);
+        bitmap[511] &= !0x80;
+    });
+    let before = disk.overlay.clone();
+    assert_eq!(filesystem::write_file::prepare(&fs, &mut disk, 0, path, &[b'b'; 6144], USER).err(), Some("Too many allocation bitmap sectors"));
+    assert_eq!(disk.overlay, before);
+    let mut original = [0; 6144];
+    assert_eq!(fs.read_file(&mut disk, inode, USER, &mut original).unwrap(), original.len());
+    assert_eq!(original, [b'a'; 6144]);
+    disk.change(ROOT + 17, |bitmap| bitmap[511] &= !0x80);
+    disk.change(ROOT + 18, |bitmap| bitmap[0] &= !0x01);
+    let write = filesystem::write_file::prepare(&fs, &mut disk, 0, path, &[b'b'; 6144], USER).unwrap();
+    assert_eq!(write.count, 4);
+    let changes: Vec<_> = write.changes[..write.count].iter().map(|c| write_journal::Change { sector: c.sector, data: c.data }).collect();
+    journal.commit(&mut disk, &changes).unwrap();
+    let fs = Filesystem::mount(&mut disk).unwrap();
+    let mut contents = [0; 6144];
+    assert_eq!(fs.read_file(&mut disk, inode, USER, &mut contents).unwrap(), contents.len());
+    assert_eq!(contents, [b'b'; 6144]);
+}
+
+#[test]
 fn truncate_recovers_and_reclaims_both_bitmap_sectors() {
     let mut disk = Disk::open();
     let fs = Filesystem::mount(&mut disk).unwrap();

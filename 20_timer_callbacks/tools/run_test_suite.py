@@ -36,7 +36,7 @@ def rust_tests(source, directory, env=None, cfg=(), extra_args=()):
 
 
 def unit(directory):
-    cargo_tests("model-format", "model-compute")
+    cargo_tests("model-format", "model-compute", "git-protocol", "tcp-network-harness")
     for source in [
         "block_allocator_tests.rs", "calendar_tests.rs", "device_tree_tests.rs",
         "interrupt_tests.rs", "network_tests.rs", "nvme_controller_identity_tests.rs",
@@ -82,7 +82,7 @@ def integration(directory):
 def regression(directory):
     run([sys.executable, "-B", "-m", "unittest", "discover", "-s",
          PROJECT / "tests" / "integration", "-p", "test_disk_image.py", "-v"])
-    cargo_tests("model-format", "model-compute", "rustypi5-installer")
+    cargo_tests("model-format", "model-compute", "rustypi5-installer", "git-protocol", "tcp-network-harness")
 
 
 def main():

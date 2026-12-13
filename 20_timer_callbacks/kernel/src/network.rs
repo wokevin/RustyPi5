@@ -16,6 +16,9 @@ pub mod e1000;
 pub mod mailbox;
 #[path = "network/stack.rs"]
 pub mod stack;
+#[cfg(feature = "network_tcp")]
+#[path = "network/tcp.rs"]
+pub mod tcp;
 #[cfg(feature = "bsp_qemu_x86")]
 use mailbox as user;
 
@@ -70,6 +73,8 @@ pub struct Network<L: Link> {
     last_send: u64,
     input: [u8; MAX_FRAME],
     output: [u8; MAX_FRAME],
+    #[cfg(feature = "network_tcp")]
+    tcp: Option<tcp::Connection>,
 }
 
 impl<L: Link> Network<L> {
@@ -85,6 +90,8 @@ impl<L: Link> Network<L> {
             last_send: 0,
             input: [0; MAX_FRAME],
             output: [0; MAX_FRAME],
+            #[cfg(feature = "network_tcp")]
+            tcp: None,
         }
     }
 
@@ -97,9 +104,50 @@ impl<L: Link> Network<L> {
         (self.stack.received, self.stack.dropped)
     }
 
+    /// Start an explicitly authorized outbound TCP session on the existing link.
+    ///
+    /// The seed must come from a trusted entropy source. TCP is plaintext and
+    /// does not authenticate the peer. UDP is unavailable until `end_tcp`.
+    #[cfg(feature = "network_tcp")]
+    pub fn connect_tcp(&mut self, config: tcp::Config) -> Result<(), &'static str> {
+        if self.status == Status::Waiting || self.tcp.is_some() {
+            return Err("Network request is busy");
+        }
+        if !self.link.link_up() {
+            return Err("Network link is down");
+        }
+        self.tcp = Some(tcp::Connection::connect(&mut self.link, config)?);
+        Ok(())
+    }
+
+    /// Poll the active TCP connection with a monotonic millisecond clock.
+    #[cfg(feature = "network_tcp")]
+    pub fn poll_tcp(&mut self, now_ms: u64) -> Result<(), &'static str> {
+        self.tcp
+            .as_mut()
+            .ok_or("No TCP connection")?
+            .poll(&mut self.link, now_ms)
+    }
+
+    /// Access the active TCP session for sending, receiving, and close.
+    #[cfg(feature = "network_tcp")]
+    pub fn tcp(&mut self) -> Result<&mut tcp::Connection, &'static str> {
+        self.tcp.as_mut().ok_or("No TCP connection")
+    }
+
+    /// Remove local TCP state without sending a reset; close and poll first for orderly teardown.
+    #[cfg(feature = "network_tcp")]
+    pub fn end_tcp(&mut self) -> Result<(), &'static str> {
+        self.tcp.take().map(|_| ()).ok_or("No TCP connection")
+    }
+
     /// Prepare a nonempty payload for another exchange when no request is active.
     pub fn reset(&mut self, payload: &[u8]) -> Result<(), &'static str> {
         if self.status == Status::Waiting {
+            return Err("Network request is busy");
+        }
+        #[cfg(feature = "network_tcp")]
+        if self.tcp.is_some() {
             return Err("Network request is busy");
         }
         self.stack.cancel();
@@ -114,6 +162,10 @@ impl<L: Link> Network<L> {
     pub fn start(&mut self, now_ms: u64) -> Result<(), &'static str> {
         if self.status != Status::Idle {
             return Err("Network probe already started");
+        }
+        #[cfg(feature = "network_tcp")]
+        if self.tcp.is_some() {
+            return Err("Network request is busy");
         }
         if !self.link.link_up() {
             return self.fail("Network link is down");
@@ -175,6 +227,10 @@ impl<L: Link> Network<L> {
         if self.status == Status::Waiting {
             return Err("Network request is active");
         }
+        #[cfg(feature = "network_tcp")]
+        if self.tcp.is_some() {
+            return Err("Network request is active");
+        }
         for _ in 0..16 {
             let length = match self.link.receive(&mut self.input) {
                 Some(length) if length <= MAX_FRAME => length,
@@ -231,6 +287,8 @@ pub struct Runtime {
     network: Network<e1000::Device>,
     clock: clock::Clock,
     timer_ticks: u32,
+    #[cfg(feature = "network_tcp")]
+    tcp_failed: bool,
 }
 
 /// Initialize networking on CPU 0 with local IRQs masked.
@@ -267,6 +325,8 @@ pub fn initialize() -> Result<Option<Runtime>, &'static str> {
         network,
         clock,
         timer_ticks,
+        #[cfg(feature = "network_tcp")]
+        tcp_failed: false,
     }))
 }
 
@@ -277,6 +337,31 @@ impl Runtime {
         crate::bsp::apic::start_network_timer(self.timer_ticks);
         user::set_available(true);
         handle_timer();
+    }
+
+    /// Start one kernel-authorized TCP session on the existing network worker.
+    #[cfg(feature = "network_tcp")]
+    pub fn connect_tcp(&mut self, config: tcp::Config) -> Result<(), &'static str> {
+        self.network.connect_tcp(config)?;
+        self.tcp_failed = false;
+        Ok(())
+    }
+
+    /// Access the active TCP session from its exclusive CPU-0 owner.
+    #[cfg(feature = "network_tcp")]
+    pub fn tcp(&mut self) -> Result<&mut tcp::Connection, &'static str> {
+        if self.tcp_failed {
+            return Err("TCP worker failed");
+        }
+        self.network.tcp()
+    }
+
+    /// Release the active TCP session and allow UDP traffic again.
+    #[cfg(feature = "network_tcp")]
+    pub fn end_tcp(&mut self) -> Result<(), &'static str> {
+        self.network.end_tcp()?;
+        self.tcp_failed = false;
+        Ok(())
     }
 
     /// Returns true only if a fatal service failure requires dropping the NIC.
@@ -301,6 +386,20 @@ impl Runtime {
                 user::complete(user::FAILED);
                 return false;
             }
+        }
+        #[cfg(feature = "network_tcp")]
+        if self.network.tcp.is_some() {
+            if !self.tcp_failed {
+                let result = self
+                    .clock
+                    .milliseconds()
+                    .and_then(|now| self.network.poll_tcp(now));
+                if let Err(message) = result {
+                    crate::warn!("TCP connection failed: {}", message);
+                    self.tcp_failed = true;
+                }
+            }
+            return false;
         }
         if self.network.status() != Status::Waiting {
             if let Err(message) = self.network.drain_idle() {

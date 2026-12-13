@@ -122,9 +122,9 @@ printable bytes; longer input is discarded instead of partially executed. A
 write or final appended file can be up to 6144 bytes; larger content is rejected.
 Writes stage data into newly allocated blocks and journal the inode and allocation
 bitmap. Staging failures leave the old file referenced; a committed transaction may
-appear after recovery even if the operation reported an error. Nonempty
-replacement consumes additional blocks because old extents are not reclaimed.
-Truncation releases the currently referenced extent only. An empty
+appear after recovery even if the operation reported an error. Replacement and
+truncation release the previously referenced extent in the same transaction.
+Space leaked by earlier versions is not automatically recovered. An empty
 file may require a free block in its inode's ordered extent range; if none exists
 the write fails explicitly, even when other space is free.
 
@@ -643,9 +643,9 @@ rustc --edition=2021 --test .\tests\nvme_namespace_tests.rs -o .\target\nvme-nam
 
 Data-content checksums, inode-slot reuse, links, per-process filesystem state,
 login, and executable loading remain future work. `writefile` and `append` support
-files up to 6 KiB and allocate new blocks on each replacement. Deletion releases
-only the currently referenced extent; old extents from replacements are not
-reclaimed, so repeated replacements still consume filesystem space.
+files up to 6 KiB and allocate new blocks on each replacement. Replacement frees
+the formerly referenced blocks in the same metadata transaction. Blocks leaked
+by older replacements are not automatically recovered.
 
 ## Write journal and recovery
 
@@ -660,8 +660,9 @@ stop the mount. A failed operation may appear after recovery if it was committed
 the inode and allocation bitmap metadata. Data staging failures leave the old file
 referenced; an operation whose journal commit began may appear after recovery.
 Deletion journals a tombstone, inode bitmap, and up to two block-bitmap sectors.
-Truncation journals the empty inode and releases its current blocks. Deleted and
-truncated data is not securely erased, and older replaced extents are not reclaimed. The QEMU ATA
+Replacement and truncation journal release of the previously referenced blocks.
+A replacement fails if its old and new extents together require more than three
+bitmap sectors. Released data is not securely erased. The QEMU ATA
 backend permits journal writes only within the validated root partition; it is not
 a storage capability.
 

@@ -15,6 +15,7 @@ bsp_hyperv_x86 = []
 bsp_qemu_x86 = ["qemu"]
 qemu_desktop_start = ["bsp_qemu_x86"]
 qemu_model_probe = ["bsp_qemu_x86", "model-format", "model-compute", "model-compute/qemu_x86_sse"]
+network_tcp = ["smoltcp"]
 test_build = ["qemu-exit"]
 # Diagnostic only: requires a powered, firmware-initialized Pi 5 external PCIe host.
 pi5_pcie_probe = []
@@ -53,6 +54,7 @@ tock-registers = { version = "0.8.x", default-features = false, features = ["reg
 qemu-exit = { version = "3.x.x", optional = true }
 model-format = { path = "../ai/model-format", optional = true }
 model-compute = { path = "../ai/model-compute", optional = true }
+smoltcp = { version = "=0.9.1", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp"], optional = true }
 
 # Platform specific dependencies
 [target.'cfg(target_arch = "aarch64")'.dependencies]

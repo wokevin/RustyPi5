@@ -1,0 +1,10 @@
+[package]
+name = "git-protocol"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+httparse = { version = "=1.8.0", default-features = false }
+
+[lib]
+path = "src/git_protocol.rs"

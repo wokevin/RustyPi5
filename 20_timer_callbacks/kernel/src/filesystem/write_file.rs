@@ -9,14 +9,14 @@ pub(crate) const MAX_FILE_SIZE: usize = 6 * 1024;
 
 /// Metadata sector replacements; only the first `count` entries are valid.
 pub(crate) struct Transaction {
-    pub changes: [Change; 3],
+    pub changes: [Change; 4],
     pub count: usize,
 }
 
 /// Stage and flush a new extent, then prepare its journaled metadata updates.
 ///
 /// The caller must serialize this operation and commit the returned changes.
-/// Nonempty replacement does not reclaim the old extent; empty replacement does.
+/// Both replacement and truncation reclaim the previously referenced extent.
 /// Failure before commit leaves staged blocks unreferenced; a committed
 /// transaction may be replayed after an error.
 pub(crate) fn prepare(
@@ -49,6 +49,10 @@ pub(crate) fn prepare(
         let mut changes = [
             Change {
                 sector: fs.start + 24 + inode as u64 / 4,
+                data: [0; 512],
+            },
+            Change {
+                sector: 0,
                 data: [0; 512],
             },
             Change {
@@ -121,9 +125,10 @@ pub(crate) fn prepare(
     let mut block = None;
     let mut bitmap_sector = u64::MAX;
     let mut bitmap = [0; 512];
-    let mut bitmaps = [[0u8; 512]; 2];
-    let mut bitmap_lbas = [0u64; 2];
+    let mut bitmaps = [[0u8; 512]; 3];
+    let mut bitmap_lbas = [0u64; 3];
     let mut bitmap_count = 0usize;
+    let old_end = node.first + (node.size + 4095) / 4096;
     for candidate in first..last {
         let lba = fs.start + 16 + candidate / 4096;
         if lba != bitmap_sector {
@@ -131,7 +136,9 @@ pub(crate) fn prepare(
             bitmap_sector = lba;
         }
         let bit = candidate % 4096;
-        if bitmap[(bit / 8) as usize] & (1 << (bit % 8)) == 0 {
+        if !(node.size != 0 && candidate >= node.first && candidate < old_end)
+            && bitmap[(bit / 8) as usize] & (1 << (bit % 8)) == 0
+        {
             if run == 0 {
                 block = Some(candidate);
             }
@@ -149,22 +156,53 @@ pub(crate) fn prepare(
         .ok_or("No contiguous free blocks in inode extent order")?;
     for allocated in block..block + needed {
         let lba = fs.start + 16 + allocated / 4096;
-        let slot = if bitmap_count > 0 && bitmap_lbas[0] == lba {
-            0
-        } else if bitmap_count > 1 && bitmap_lbas[1] == lba {
-            1
-        } else {
-            if bitmap_count == bitmaps.len() {
-                return Err("Too many allocation bitmap sectors");
+        let slot = match bitmap_lbas[..bitmap_count]
+            .iter()
+            .position(|&entry| entry == lba)
+        {
+            Some(slot) => slot,
+            None => {
+                if bitmap_count == bitmaps.len() {
+                    return Err("Too many allocation bitmap sectors");
+                }
+                let slot = bitmap_count;
+                bitmap_lbas[slot] = lba;
+                disk.read_sector(lba, &mut bitmaps[slot])?;
+                bitmap_count += 1;
+                slot
             }
-            let slot = bitmap_count;
-            bitmap_lbas[slot] = lba;
-            disk.read_sector(lba, &mut bitmaps[slot])?;
-            bitmap_count += 1;
-            slot
         };
         let bit = allocated % 4096;
         bitmaps[slot][(bit / 8) as usize] |= 1 << (bit % 8);
+    }
+    if node.size != 0 {
+        let old_blocks = (node.size + 4095) / 4096;
+        for old in node.first..node.first + old_blocks {
+            let lba = fs.start + 16 + old / 4096;
+            let slot = match bitmap_lbas[..bitmap_count]
+                .iter()
+                .position(|&entry| entry == lba)
+            {
+                Some(slot) => slot,
+                None => {
+                    if bitmap_count == bitmaps.len() {
+                        return Err("Too many allocation bitmap sectors");
+                    }
+                    let slot = bitmap_count;
+                    bitmap_lbas[slot] = lba;
+                    disk.read_sector(lba, &mut bitmaps[slot])?;
+                    bitmap_count += 1;
+                    slot
+                }
+            };
+            let bit = old % 4096;
+            let byte = &mut bitmaps[slot][(bit / 8) as usize];
+            let mask = 1 << (bit % 8);
+            if *byte & mask == 0 {
+                return Err("Referenced block is not allocated");
+            }
+            *byte &= !mask;
+        }
     }
 
     let start_sector = fs.start + block * 8;
@@ -187,6 +225,10 @@ pub(crate) fn prepare(
     let mut changes = [
         Change {
             sector: fs.start + 24 + inode as u64 / 4,
+            data: [0; 512],
+        },
+        Change {
+            sector: 0,
             data: [0; 512],
         },
         Change {

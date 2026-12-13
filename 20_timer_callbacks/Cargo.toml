@@ -6,7 +6,8 @@ members = [
         "ai/model-compute",
         "installer",
         "kernel",
-        "kernel_symbols"
+        "kernel_symbols",
+        "tests/tcp-harness"
 ]
 
 [profile.release]
