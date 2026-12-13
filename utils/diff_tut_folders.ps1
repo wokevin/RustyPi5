@@ -46,7 +46,7 @@ try {
 } finally {
     [Console]::OutputEncoding = $previousOutputEncoding
 }
-if ($diffExitCode -gt 1) {
+if ($diffExitCode -ne 0 -and $diffExitCode -ne 1) {
     throw "diff failed with exit code $diffExitCode; documentation was not changed."
 }
 

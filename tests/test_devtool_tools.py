@@ -206,8 +206,52 @@ class DocumentationDiffTests(unittest.TestCase):
         self.assertIn("GNU diff is required", result.stderr)
         self.assertEqual(document.read_text(encoding="utf-8"), "unchanged\n")
 
+    @unittest.skipUnless(os.name == "nt", "Windows process exit codes")
+    def test_crashed_diff_does_not_change_document(self):
+        document = self.new / "README.md"
+        document.write_text("unchanged\n", encoding="utf-8")
+        (Path(self.temp.name) / "diff.cmd").write_text("@exit /b -1073741502\n", encoding="ascii")
+        env = os.environ.copy()
+        env["PATH"] = self.temp.name
+        result = subprocess.run([self.shell, "-NoProfile", "-File", str(self.script),
+                                 str(self.old), str(self.new)], capture_output=True, text=True, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("diff failed with exit code -1073741502", result.stderr)
+        self.assertEqual(document.read_text(encoding="utf-8"), "unchanged\n")
+
 
 class PreCommitTests(unittest.TestCase):
+    def test_git_dispatches_hook_and_blocks_invalid_staged_content(self):
+        with tempfile.TemporaryDirectory(prefix="rustypi5-hook-") as directory:
+            repo = Path(directory)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            source = repo / "bad.rs"
+            source.write_text("fn main() {}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "bad.rs"], cwd=repo, check=True)
+            commit = ["git", "-c", f"core.hooksPath={ROOT / '.githooks'}",
+                      "-c", "user.name=Hook Test", "-c", "user.email=hook-test@example.invalid",
+                      "-c", "commit.gpgsign=false", "commit", "-m", "test"]
+            result = subprocess.run(commit, cwd=repo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("Missing dated copyright notice", result.stderr)
+            source.write_text("// SPDX-License-Identifier: MIT OR Apache-2.0\nfn main() {}\n",
+                              encoding="utf-8")
+            subprocess.run(["git", "add", "bad.rs"], cwd=repo, check=True)
+            result = subprocess.run(commit, cwd=repo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_git_dispatches_pre_push_and_blocks_invalid_input(self):
+        with tempfile.TemporaryDirectory(prefix="rustypi5-hook-") as directory:
+            input_file = Path(directory) / "push-input"
+            input_file.write_text("invalid ref update\n", encoding="utf-8")
+            result = subprocess.run(
+                ["git", "-c", f"core.hooksPath={ROOT / '.githooks'}", "hook", "run",
+                 f"--to-stdin={input_file}", "pre-push"],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("pre-push: push blocked: Invalid pre-push ref update", result.stderr)
+
     def test_hook_checks_staged_content_without_writing_or_staging(self):
         path = "space in name.rs"
         staged_content = b"// Copyright (c) 2020-2023 Author\nfn main() {}\n"

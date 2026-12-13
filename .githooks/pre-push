@@ -1,5 +1,7 @@
-#!/usr/bin/python
+#!/bin/sh
+""":"; if command -v python >/dev/null 2>&1; then exec python "$0" "$@"; else exec python3 "$0" "$@"; fi # """
 # SPDX-License-Identifier: MIT OR Apache-2.0
+# Git's shell launches Python directly; the line above is also a Python docstring.
 
 """Require portable unit and integration tests before pushing to master."""
 

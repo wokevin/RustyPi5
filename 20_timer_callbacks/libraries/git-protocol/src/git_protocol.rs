@@ -181,7 +181,9 @@ pub enum HttpFraming {
 pub enum HttpEvent<'a> {
     /// Validated response headers; only status 200 is accepted.
     Headers {
+        /// The Git smart-HTTP media type reported by the server.
         content_type: GitContentType,
+        /// The response body framing declared by the server.
         framing: HttpFraming,
     },
     /// Decoded HTTP entity bytes, suitable for Git packet-line parsing.
